@@ -110,7 +110,9 @@ fun MainScaffold(
                     MiniPlayer(
                         song = playerState.currentSong,
                         isPlaying = playerState.isPlaying,
+                        progress = if (playerState.duration > 0) playerState.position.toFloat() / playerState.duration else 0f,
                         onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                        onNext = { playerViewModel.seekToNext() },
                         onClick = { navController.navigate(Routes.NowPlaying.route) },
                     )
                     NavigationBar {

@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -83,7 +84,7 @@ fun HomeScreen(
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Feishin") },
+            title = { Text(stringResource(com.devop.m_feishin.R.string.app_display_name)) },
             actions = {
                 IconButton(onClick = { viewModel.load() }) { Icon(Icons.Default.Refresh, "Refresh") }
             },
@@ -98,6 +99,14 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
             ) {
                 LazyColumn(contentPadding = PaddingValues(bottom = 80.dp)) {
+                // Greeting
+                item {
+                    Text(
+                        text = greeting(),
+                        style = MaterialTheme.typography.headlineMedium,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                }
                 // Random songs quick play
                 if (state.randomSongs.isNotEmpty()) {
                     item {
@@ -164,9 +173,18 @@ private fun SectionHeader(title: String, onMore: (() -> Unit)?) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(title, style = MaterialTheme.typography.titleLarge)
         if (onMore != null) {
             TextButton(onClick = onMore) { Text("More") }
         }
+    }
+}
+
+private fun greeting(): String {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    return when (hour) {
+        in 5..11 -> "Good morning"
+        in 12..17 -> "Good afternoon"
+        else -> "Good evening"
     }
 }

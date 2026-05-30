@@ -1,5 +1,7 @@
 package com.devop.m_feishin.ui.screens.nowplaying
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -8,13 +10,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -25,6 +30,8 @@ import coil3.compose.AsyncImage
 import com.devop.m_feishin.domain.model.*
 import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.ui.components.*
+import com.devop.m_feishin.ui.theme.rememberDominantColor
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,9 +50,6 @@ fun NowPlayingScreen(
     var playlistLoading by remember { mutableStateOf(false) }
     var playlistError by remember { mutableStateOf<String?>(null) }
     var infoSong by remember { mutableStateOf<Song?>(null) }
-
-    // Swipe to dismiss
-    var dragOffset by remember { mutableFloatStateOf(0f) }
 
     if (state.currentSong == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -82,27 +86,33 @@ fun NowPlayingScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Now Playing") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Queue") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Lyrics") })
-            }
+        Box(modifier = Modifier.fillMaxSize()) {
+            NowPlayingBackdrop(imageUrl = song.imageUrl)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = Color.Transparent,
+                ) {
+                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Now Playing") })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Queue") })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Lyrics") })
+                }
 
-            when (selectedTab) {
-                0 -> NowPlayingTab(
-                    playerViewModel = playerViewModel,
-                    onAlbumClick = onAlbumClick,
-                    onArtistClick = onArtistClick,
-                )
-                1 -> QueueTab(playerViewModel = playerViewModel)
-                2 -> LyricsTab(playerViewModel = playerViewModel)
+                when (selectedTab) {
+                    0 -> NowPlayingTab(
+                        playerViewModel = playerViewModel,
+                        onAlbumClick = onAlbumClick,
+                        onArtistClick = onArtistClick,
+                    )
+                    1 -> QueueTab(playerViewModel = playerViewModel)
+                    2 -> LyricsTab(playerViewModel = playerViewModel)
+                }
             }
         }
     }
@@ -174,6 +184,24 @@ fun NowPlayingScreen(
 }
 
 @Composable
+private fun NowPlayingBackdrop(imageUrl: String?) {
+    val background = MaterialTheme.colorScheme.background
+    val dominant = rememberDominantColor(imageUrl, fallback = background)
+    // Ambient vertical gradient from the album's dominant color fading into the app background.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to dominant.copy(alpha = 0.95f),
+                    0.45f to dominant.copy(alpha = 0.35f),
+                    1.0f to background,
+                ),
+            ),
+    )
+}
+
+@Composable
 private fun NowPlayingTab(
     playerViewModel: PlayerViewModel,
     onAlbumClick: (String) -> Unit,
@@ -181,6 +209,7 @@ private fun NowPlayingTab(
 ) {
     val state by playerViewModel.uiState.collectAsState()
     val song = state.currentSong?.song ?: return
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -190,20 +219,28 @@ private fun NowPlayingTab(
     ) {
         Spacer(Modifier.height(16.dp))
 
-        // Album art with swipe gesture
-        var dragOffset by remember { mutableFloatStateOf(0f) }
+        // Album art — responsive, with animated swipe-to-change-track feedback
+        val offsetX = remember { Animatable(0f) }
         Box(
             modifier = Modifier
-                .size(300.dp)
+                .fillMaxWidth(0.82f)
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    alpha = 1f - (abs(offsetX.value) / 700f).coerceIn(0f, 0.4f)
+                }
                 .clip(RoundedCornerShape(12.dp))
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            if (dragOffset < -100) playerViewModel.seekToNext()
-                            else if (dragOffset > 100) playerViewModel.seekToPrevious()
-                            dragOffset = 0f
+                            val o = offsetX.value
+                            if (o < -120) playerViewModel.seekToNext()
+                            else if (o > 120) playerViewModel.seekToPrevious()
+                            scope.launch { offsetX.animateTo(0f) }
                         },
-                        onHorizontalDrag = { _, delta -> dragOffset += delta },
+                        onHorizontalDrag = { _, delta ->
+                            scope.launch { offsetX.snapTo(offsetX.value + delta) }
+                        },
                     )
                 },
         ) {
@@ -226,9 +263,9 @@ private fun NowPlayingTab(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = song.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -237,7 +274,11 @@ private fun NowPlayingTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { onArtistClick(song.albumArtistName) },
+                    modifier = Modifier.then(
+                        song.albumArtists.firstOrNull()?.id?.let { artistId ->
+                            Modifier.clickable { onArtistClick(artistId) }
+                        } ?: Modifier,
+                    ),
                 )
                 song.album?.let { album ->
                     Text(
@@ -363,7 +404,7 @@ private fun SecondaryControls(
         // Volume
         var showVolumeDialog by remember { mutableStateOf(false) }
         IconButton(onClick = { showVolumeDialog = true }) {
-            Icon(Icons.Default.VolumeUp, "Volume", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Filled.VolumeUp, "Volume", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         // Sleep timer
         var showSleepDialog by remember { mutableStateOf(false) }

@@ -1,10 +1,12 @@
 package com.devop.m_feishin.ui.screens.artists
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +24,7 @@ fun ArtistDetailScreen(
     playerViewModel: PlayerViewModel,
     onBack: () -> Unit,
     onAlbumClick: (String) -> Unit,
+    onArtistClick: (String) -> Unit = {},
     viewModel: ArtistViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(artistId) { viewModel.loadArtistDetail(artistId) }
@@ -33,7 +36,7 @@ fun ArtistDetailScreen(
         topBar = {
             TopAppBar(
                 title = { Text(state.artist?.name ?: "") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
         },
     ) { padding ->
@@ -84,7 +87,7 @@ fun ArtistDetailScreen(
                     when (selectedTab) {
                         0 -> AlbumGrid(albums = state.albums, onAlbumClick = onAlbumClick)
                         1 -> TopSongsList(songs = state.topSongs, playerViewModel = playerViewModel)
-                        2 -> SimilarArtistsList(similarArtists = artist.similarArtists ?: emptyList())
+                        2 -> SimilarArtistsList(similarArtists = artist.similarArtists ?: emptyList(), onArtistClick = onArtistClick)
                     }
                 }
             }
@@ -118,12 +121,21 @@ private fun TopSongsList(songs: List<com.devop.m_feishin.domain.model.Song>, pla
 }
 
 @Composable
-private fun SimilarArtistsList(similarArtists: List<com.devop.m_feishin.domain.model.RelatedArtist>) {
+private fun SimilarArtistsList(
+    similarArtists: List<com.devop.m_feishin.domain.model.RelatedArtist>,
+    onArtistClick: (String) -> Unit,
+) {
+    if (similarArtists.isEmpty()) {
+        EmptyScreen("No similar artists")
+        return
+    }
     LazyColumn {
         items(similarArtists, key = { it.id }) { artist ->
             ListItem(
                 headlineContent = { Text(artist.name) },
                 leadingContent = { AlbumArt(url = artist.imageUrl, modifier = Modifier.size(40.dp), shape = androidx.compose.foundation.shape.CircleShape) },
+                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                modifier = Modifier.clickable { onArtistClick(artist.id) },
             )
         }
     }
@@ -136,5 +148,13 @@ fun AlbumArtistDetailScreen(
     playerViewModel: PlayerViewModel,
     onBack: () -> Unit,
     onAlbumClick: (String) -> Unit,
+    onArtistClick: (String) -> Unit = {},
     viewModel: ArtistViewModel = hiltViewModel(),
-) = ArtistDetailScreen(artistId, playerViewModel, onBack, onAlbumClick, viewModel)
+) = ArtistDetailScreen(
+    artistId = artistId,
+    playerViewModel = playerViewModel,
+    onBack = onBack,
+    onAlbumClick = onAlbumClick,
+    onArtistClick = onArtistClick,
+    viewModel = viewModel,
+)

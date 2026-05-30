@@ -1,5 +1,10 @@
 package com.devop.m_feishin.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,7 +69,15 @@ fun AppNavigation(
         }
     }
 
-    NavHost(navController = navController, startDestination = startDestination, modifier = modifier) {
+    NavHost(
+        navController = navController,
+        startDestination = startDestination,
+        modifier = modifier,
+        enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 } },
+        exitTransition = { fadeOut(tween(180)) },
+        popEnterTransition = { fadeIn(tween(220)) },
+        popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { it / 12 } },
+    ) {
         // Auth
         composable(Routes.Login.route) {
             LoginScreen(
@@ -174,6 +187,7 @@ fun AppNavigation(
                 playerViewModel = playerViewModel,
                 onBack = { navController.popBackStack() },
                 onAlbumClick = { navController.navigate(Routes.AlbumDetail.build(it)) },
+                onArtistClick = { navController.navigate(Routes.ArtistDetail.build(it)) },
             )
         }
         composable(Routes.AlbumArtists.route) {
@@ -191,6 +205,7 @@ fun AppNavigation(
                 playerViewModel = playerViewModel,
                 onBack = { navController.popBackStack() },
                 onAlbumClick = { navController.navigate(Routes.AlbumDetail.build(it)) },
+                onArtistClick = { navController.navigate(Routes.AlbumArtistDetail.build(it)) },
             )
         }
 

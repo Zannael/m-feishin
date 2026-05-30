@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -271,7 +272,7 @@ fun PlaylistDetailScreen(
 			topBar = {
 				TopAppBar(
 					title = { Text(state.currentPlaylist?.name ?: "") },
-					navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
+					navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
 					actions = {
 						IconButton(onClick = { showEditDialog = true }, enabled = state.currentPlaylist != null) {
 							Icon(Icons.Default.Edit, "Edit playlist")

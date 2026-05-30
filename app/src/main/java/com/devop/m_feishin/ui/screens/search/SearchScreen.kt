@@ -284,11 +284,6 @@ fun SearchScreen(
 }
 
 @Composable
-private fun ListSectionHeader(title: String) {
-    ListSectionHeader(title = title, actionLabel = null, onActionClick = null)
-}
-
-@Composable
 private fun ListSectionHeader(
     title: String,
     actionLabel: String?,
