@@ -1,0 +1,305 @@
+package com.devop.m_feishin.player
+
+import android.content.Context
+import android.util.Log
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.devop.m_feishin.data.api.controller.ApiController
+import com.devop.m_feishin.data.datastore.QueuePreferences
+import com.devop.m_feishin.data.datastore.SettingsPreferences
+import com.devop.m_feishin.domain.model.*
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private const val TAG = "M-PlayerController"
+
+@Singleton
+class PlayerController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val apiController: ApiController,
+    private val settingsPreferences: SettingsPreferences,
+    private val queuePreferences: QueuePreferences,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(context))
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+
+    // ─── Queue state ──────────────────────────────────────────────────────────
+    private val _queue = MutableStateFlow<List<QueueSong>>(emptyList())
+    val queue: StateFlow<List<QueueSong>> = _queue.asStateFlow()
+
+    private val _currentIndex = MutableStateFlow(0)
+    val currentIndex: StateFlow<Int> = _currentIndex.asStateFlow()
+
+    private val _shuffleMode = MutableStateFlow(ShuffleMode.NONE)
+    val shuffleMode: StateFlow<ShuffleMode> = _shuffleMode.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(RepeatMode.NONE)
+    val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _currentPosition = MutableStateFlow(0L)
+    val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
+
+    private val _duration = MutableStateFlow(0L)
+    val duration: StateFlow<Long> = _duration.asStateFlow()
+
+    private val _audioSessionId = MutableStateFlow(0)
+    val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
+
+    val currentSong: StateFlow<QueueSong?> = combine(queue, currentIndex) { q, idx ->
+        q.getOrNull(idx)
+    }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        // Position/duration ticker (250ms); persist position every ~5s while playing
+        var lastPersistedPositionTick = 0
+        scope.launch {
+            while (true) {
+                _currentPosition.value = player.currentPosition
+                _duration.value = if (player.duration == androidx.media3.common.C.TIME_UNSET) 0L else player.duration
+                if (player.isPlaying) {
+                    lastPersistedPositionTick++
+                    if (lastPersistedPositionTick >= 20) {
+                        lastPersistedPositionTick = 0
+                        persistQueueState()
+                    }
+                }
+                delay(250)
+            }
+        }
+
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                _isPlaying.value = isPlaying
+                if (!isPlaying) scope.launch { persistQueueState() }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                _currentIndex.value = player.currentMediaItemIndex
+                scope.launch { persistQueueState() }
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                // synced from our state
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                // synced from our state
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                _audioSessionId.value = audioSessionId
+            }
+        })
+
+        _audioSessionId.value = player.audioSessionId
+
+        scope.launch {
+            settingsPreferences.settings.collect { settings ->
+                player.volume = settings.volume
+                applyRepeatMode(settings.repeatMode)
+                applyShuffleMode(settings.shuffleMode)
+            }
+        }
+
+        // Restore queue on startup if resumeOnStart is enabled
+        scope.launch {
+            val settings = settingsPreferences.settings.first()
+            if (!settings.resumeOnStart) return@launch
+            val persisted = queuePreferences.state.first()
+            if (persisted.songs.isEmpty()) return@launch
+            Log.d(TAG, "restoring queue: ${persisted.songs.size} songs, index=${persisted.currentIndex}, pos=${persisted.positionMs}ms")
+            _queue.value = persisted.songs
+            _currentIndex.value = persisted.currentIndex.coerceIn(0, persisted.songs.lastIndex)
+            try {
+                val repo = apiController.getRepository()
+                val mediaItems = persisted.songs.map { buildMediaItem(it, repo.getStreamUrl(it.song)) }
+                player.setMediaItems(mediaItems, persisted.currentIndex.coerceIn(0, persisted.songs.lastIndex), persisted.positionMs)
+                player.prepare()
+            } catch (e: Exception) {
+                Log.e(TAG, "queue restore failed", e)
+            }
+        }
+    }
+
+    private suspend fun persistQueueState() {
+        val q = _queue.value
+        if (q.isEmpty()) return
+        runCatching {
+            queuePreferences.save(q, player.currentMediaItemIndex, player.currentPosition)
+        }.onFailure { Log.w(TAG, "queue persist failed", it) }
+    }
+
+    // ─── Playback controls ────────────────────────────────────────────────────
+
+    fun play() = player.play()
+    fun pause() = player.pause()
+    fun stop() = player.stop()
+
+    fun seekTo(positionMs: Long) = player.seekTo(positionMs)
+    fun seekToNext() = player.seekToNextMediaItem()
+    fun seekToPrevious() = player.seekToPreviousMediaItem()
+
+    fun skipForward(seconds: Int = 10) = player.seekTo(player.currentPosition + seconds * 1000L)
+    fun skipBackward(seconds: Int = 10) = player.seekTo(maxOf(0, player.currentPosition - seconds * 1000L))
+
+    fun setVolume(volume: Float) {
+        player.volume = volume.coerceIn(0f, 1f)
+    }
+
+    fun setSpeed(speed: Float) {
+        player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.25f, 4f)))
+    }
+
+    fun toggleRepeat() {
+        val next = when (_repeatMode.value) {
+            RepeatMode.NONE -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.NONE
+        }
+        _repeatMode.value = next
+        applyRepeatMode(next)
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        _repeatMode.value = mode
+        applyRepeatMode(mode)
+    }
+
+    fun toggleShuffle() {
+        val next = if (_shuffleMode.value == ShuffleMode.NONE) ShuffleMode.TRACK else ShuffleMode.NONE
+        _shuffleMode.value = next
+        applyShuffleMode(next)
+    }
+
+    private fun applyRepeatMode(mode: RepeatMode) {
+        player.repeatMode = when (mode) {
+            RepeatMode.NONE -> Player.REPEAT_MODE_OFF
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        }
+    }
+
+    private fun applyShuffleMode(mode: ShuffleMode) {
+        player.shuffleModeEnabled = mode == ShuffleMode.TRACK
+    }
+
+    // ─── Queue management ──────────────────────────────────────────────────────
+
+    fun setQueue(songs: List<Song>, startIndex: Int = 0) {
+        scope.launch {
+            val queueSongs = songs.map { QueueSong(it, UUID.randomUUID().toString()) }
+            _queue.value = queueSongs
+            _currentIndex.value = startIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+
+            val repo = apiController.getRepository()
+            val mediaItems = queueSongs.map { buildMediaItem(it, repo.getStreamUrl(it.song)) }
+            player.clearMediaItems()
+            player.setMediaItems(mediaItems, startIndex, C.TIME_UNSET)
+            player.prepare()
+            player.play()
+            persistQueueState()
+        }
+    }
+
+    fun addToQueueNext(songs: List<Song>) {
+        scope.launch {
+            val newItems = songs.map { QueueSong(it, UUID.randomUUID().toString()) }
+            val insertAt = _currentIndex.value + 1
+            val updated = _queue.value.toMutableList().also { list ->
+                list.addAll(insertAt.coerceAtMost(list.size), newItems)
+            }
+            _queue.value = updated
+            val repo = apiController.getRepository()
+            newItems.forEachIndexed { i, qs ->
+                val mediaItem = buildMediaItem(qs, repo.getStreamUrl(qs.song))
+                player.addMediaItem(insertAt + i, mediaItem)
+            }
+            persistQueueState()
+        }
+    }
+
+    fun addToQueueLast(songs: List<Song>) {
+        scope.launch {
+            val newItems = songs.map { QueueSong(it, UUID.randomUUID().toString()) }
+            val updated = _queue.value + newItems
+            _queue.value = updated
+            val repo = apiController.getRepository()
+            newItems.forEach { qs ->
+                player.addMediaItem(buildMediaItem(qs, repo.getStreamUrl(qs.song)))
+            }
+            persistQueueState()
+        }
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index < 0 || index >= _queue.value.size) return
+        val updated = _queue.value.toMutableList().also { it.removeAt(index) }
+        _queue.value = updated
+        player.removeMediaItem(index)
+        scope.launch { persistQueueState() }
+    }
+
+    fun clearQueue() {
+        _queue.value = emptyList()
+        _currentIndex.value = 0
+        player.clearMediaItems()
+        player.stop()
+        scope.launch { runCatching { queuePreferences.clear() } }
+    }
+
+    fun moveQueueItem(from: Int, to: Int) {
+        val list = _queue.value.toMutableList()
+        if (from < 0 || from >= list.size || to < 0 || to >= list.size) return
+        val item = list.removeAt(from)
+        list.add(to, item)
+        _queue.value = list
+        player.moveMediaItem(from, to)
+        scope.launch { persistQueueState() }
+    }
+
+    fun playAt(index: Int) {
+        player.seekTo(index, C.TIME_UNSET)
+        player.play()
+    }
+
+    // ─── URL building ─────────────────────────────────────────────────────────
+
+    private fun buildMediaItem(qs: QueueSong, streamUrl: String): MediaItem {
+        val song = qs.song
+        val metadata = MediaMetadata.Builder()
+            .setTitle(song.name)
+            .setArtist(song.artistName)
+            .setAlbumTitle(song.album)
+            .setAlbumArtist(song.albumArtistName)
+            .setTrackNumber(song.trackNumber)
+            .setDiscNumber(song.discNumber)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(qs.uniqueId)
+            .setUri(streamUrl)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    suspend fun resolveStreamUrl(songId: String): String {
+        val repo = apiController.getRepository()
+        val song = repo.getSongDetail(songId)
+        return repo.getStreamUrl(song)
+    }
+}

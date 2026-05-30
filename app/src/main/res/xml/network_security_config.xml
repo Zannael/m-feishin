@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Allow cleartext (HTTP) for self-hosted servers on arbitrary LAN IPs.
+    Android blocks HTTP by default (API 28+). Users intentionally configure
+    their own server URLs, so cleartext is their choice to make.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
