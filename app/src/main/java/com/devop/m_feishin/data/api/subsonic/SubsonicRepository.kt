@@ -59,6 +59,24 @@ open class SubsonicRepository(
             val page = sorted.drop(query.startIndex).take(query.limit)
             return BasePaginatedResponse(page, query.startIndex, sorted.size)
         }
+        // An artist's discography comes from getArtist (getAlbumList2 has no artist filter).
+        val artistId = query.artistIds?.firstOrNull()
+        if (!artistId.isNullOrBlank()) {
+            val artistResponse = api.getArtist(u, t, s, artistId).response
+            if (artistResponse.status != "ok") throw Exception(artistResponse.error?.message ?: "API error")
+            val all = artistResponse.artist?.album?.map { it.toDomain(serverId, ::coverUrl) } ?: emptyList()
+            val sorted = when (query.sortBy) {
+                AlbumListSort.YEAR, AlbumListSort.RELEASE_DATE ->
+                    if (query.sortOrder == SortOrder.DESC) all.sortedByDescending { it.releaseYear ?: 0 }
+                    else all.sortedBy { it.releaseYear ?: 0 }
+                else ->
+                    if (query.sortOrder == SortOrder.DESC) all.sortedByDescending { (it.sortName.ifBlank { it.name }).lowercase() }
+                    else all.sortedBy { (it.sortName.ifBlank { it.name }).lowercase() }
+            }
+            val page = sorted.drop(query.startIndex).take(query.limit)
+            return BasePaginatedResponse(page, query.startIndex, sorted.size)
+        }
+
         val type = when (query.sortBy) {
             AlbumListSort.RECENTLY_ADDED -> "newest"
             AlbumListSort.RECENTLY_PLAYED -> "recent"
@@ -69,9 +87,18 @@ open class SubsonicRepository(
             AlbumListSort.ALBUM_ARTIST -> "alphabeticalByArtist"
             else -> "alphabeticalByName"
         }
+        // type=byYear requires fromYear/toYear; order is implied by their direction.
+        val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val fromYear: Int?
+        val toYear: Int?
+        if (type == "byYear") {
+            if (query.sortOrder == SortOrder.DESC) { fromYear = currentYear; toYear = 0 }
+            else { fromYear = 0; toYear = currentYear }
+        } else { fromYear = null; toYear = null }
         val response = api.getAlbumList2(
             username = u, token = t, salt = s,
             type = type, size = query.limit, offset = query.startIndex,
+            fromYear = fromYear, toYear = toYear,
             musicFolderId = query.musicFolderId,
         ).response
         if (response.status != "ok") throw Exception(response.error?.message ?: "API error")

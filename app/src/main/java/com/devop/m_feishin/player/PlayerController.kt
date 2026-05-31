@@ -61,6 +61,11 @@ class PlayerController @Inject constructor(
     private val _audioSessionId = MutableStateFlow(0)
     val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
 
+    // Crossfade: a position-derived volume envelope (fade-in at track start, fade-out at end).
+    // targetVolume is the user's chosen level; the ticker scales player.volume toward it.
+    @Volatile private var targetVolume = 1f
+    @Volatile private var crossfadeMs = 0L
+
     val currentSong: StateFlow<QueueSong?> = combine(queue, currentIndex) { q, idx ->
         q.getOrNull(idx)
     }.stateIn(scope, SharingStarted.Eagerly, null)
@@ -72,6 +77,7 @@ class PlayerController @Inject constructor(
             while (true) {
                 _currentPosition.value = player.currentPosition
                 _duration.value = if (player.duration == androidx.media3.common.C.TIME_UNSET) 0L else player.duration
+                applyCrossfadeEnvelope()
                 if (player.isPlaying) {
                     lastPersistedPositionTick++
                     if (lastPersistedPositionTick >= 20) {
@@ -111,7 +117,10 @@ class PlayerController @Inject constructor(
 
         scope.launch {
             settingsPreferences.settings.collect { settings ->
-                player.volume = settings.volume
+                targetVolume = settings.volume
+                crossfadeMs = settings.crossfadeDuration * 1000L
+                // When crossfade is off, drive volume directly; otherwise the ticker envelope owns it.
+                if (crossfadeMs == 0L) player.volume = settings.volume
                 applyRepeatMode(settings.repeatMode)
                 applyShuffleMode(settings.shuffleMode)
             }
@@ -137,6 +146,33 @@ class PlayerController @Inject constructor(
         }
     }
 
+    /**
+     * Scales player volume by a fade envelope derived from playback position.
+     * Fades in over the first [crossfadeMs] of a track and out over the last [crossfadeMs].
+     * No-op (snaps to target) when crossfade is disabled. Derived from position each tick,
+     * so it self-corrects on seek/skip and can never get stuck at a low volume.
+     */
+    private fun applyCrossfadeEnvelope() {
+        val cf = crossfadeMs
+        if (cf <= 0L) {
+            if (player.volume != targetVolume) player.volume = targetVolume
+            return
+        }
+        val dur = player.duration
+        if (dur <= 0L || dur == androidx.media3.common.C.TIME_UNSET) {
+            if (player.volume != targetVolume) player.volume = targetVolume
+            return
+        }
+        // Don't let fade-in and fade-out overlap on short tracks.
+        val eff = minOf(cf, dur / 2).coerceAtLeast(1L)
+        val pos = player.currentPosition.coerceIn(0L, dur)
+        val fadeIn = if (pos < eff) pos.toFloat() / eff else 1f
+        val remaining = dur - pos
+        val fadeOut = if (remaining < eff) remaining.toFloat() / eff else 1f
+        val env = minOf(fadeIn, fadeOut).coerceIn(0f, 1f)
+        player.volume = targetVolume * env
+    }
+
     private suspend fun persistQueueState() {
         val q = _queue.value
         if (q.isEmpty()) return
@@ -159,7 +195,10 @@ class PlayerController @Inject constructor(
     fun skipBackward(seconds: Int = 10) = player.seekTo(maxOf(0, player.currentPosition - seconds * 1000L))
 
     fun setVolume(volume: Float) {
-        player.volume = volume.coerceIn(0f, 1f)
+        val v = volume.coerceIn(0f, 1f)
+        targetVolume = v
+        // With crossfade on, the ticker envelope applies the new target on the next frame.
+        if (crossfadeMs == 0L) player.volume = v
     }
 
     fun setSpeed(speed: Float) {

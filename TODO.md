@@ -91,21 +91,21 @@ Port src/renderer/api/ — three server implementations.
 - [ ] **5.1** Room database: ServerDao, QueueDao, CacheDao — **NOT DONE**
 - [x] **5.2** DataStore: AuthPreferences (currentServer, serverList, credential)
 - [x] **5.3** DataStore: SettingsPreferences (volume, repeat, shuffle, gapless, crossfade, transcoding, speed, etc.)
-- [ ] **5.4** DataStore: PlayerPreferences (queue persistence on app kill) — **NOT DONE**
+- [x] **5.4** DataStore: QueuePreferences — queue + index + position persisted; restored on launch (gated by `resumeOnStart`). Periodic (~5s) + event-driven save in PlayerController.
 
 ---
 
 ## PHASE 6 — Player Service (Media3) [~]
 Port src/renderer/features/player/ — the core engine.
 - [x] **6.1** PlaybackService (MediaSessionService + ExoPlayer) + AndroidManifest wiring
-- [ ] **6.2** Gapless playback (ExoPlayer native — not explicitly configured)
-- [ ] **6.3** Crossfade (Handler-based switching) — **NOT DONE**
+- [ ] **6.2** Gapless playback (ExoPlayer native, on by default; settings toggle not yet wired)
+- [x] **6.3** Crossfade — position-derived volume envelope (fade-in/out over `crossfadeDuration`), applied in PlayerController ticker; self-correcting on seek/skip. Note: single-player fade (not overlapping playback).
 - [x] **6.4** Queue management (setQueue, addToQueueNext, addToQueueLast, removeFromQueue, moveQueueItem)
 - [x] **6.5** Shuffle / Repeat modes
 - [x] **6.6** Speed / pitch control
 - [x] **6.7** Stream URL builder (auth params resolved before setMediaItems — NPE fix)
 - [x] **6.8** MediaSession + notification controls
-- [ ] **6.9** Sleep timer — **NOT DONE**
+- [x] **6.9** Sleep timer — presets dialog in full-screen player, countdown indicator, cancel
 - [x] **6.10** PlayerController: StateFlows for queue, currentSong, isPlaying, currentPosition, duration (250ms ticker)
 - [x] **6.11** PlayerViewModel: 8-flow combine → PlayerUiState
 
@@ -257,18 +257,18 @@ All dispatched via ApiController → per-server Repository. No separate Reposito
 ## PHASE 25 — Theming [~]
 - [x] **25.1** Dark theme (Material3 default)
 - [x] **25.2** Light theme toggle
-- [ ] **25.3** Dynamic accent color from album art (Palette API) — **NOT DONE**
+- [~] **25.3** Dynamic color from album art (Palette API) — Now Playing ambient gradient via `rememberDominantColor`. Not yet applied as a global accent.
 - [x] **25.4** Dynamic colors (Material You) preference stored in settings
 
 ---
 
 ## PHASE 26 — Polish & Edge Cases [~]
-- [ ] **26.1** Offline / no network state screen — **NOT DONE**
+- [x] **26.1** Offline / no-network state — `ConnectivityObserver` (default-network callback → `Flow<Boolean>`) + animated `OfflineBanner` shown app-wide in `MainScaffold` (all screens, incl. login).
 - [x] **26.2** Error states per screen (ErrorScreen composable)
 - [x] **26.3** Empty states per screen (EmptyScreen composable)
-- [ ] **26.4** Pull-to-refresh on list screens — **NOT DONE**
+- [~] **26.4** Pull-to-refresh — done on Home + Albums; remaining list screens TODO
 - [ ] **26.5** Deep links — **NOT DONE**
-- [ ] **26.6** Predictive back — **NOT DONE**
+- [x] **26.6** Predictive back — `enableOnBackInvokedCallback` enabled (manifest)
 - [ ] **26.7** Tablet layout (navigation rail + two-pane) — **NOT DONE**
 
 ---
@@ -288,15 +288,13 @@ All dispatched via ApiController → per-server Repository. No separate Reposito
 
 ## Known Remaining Issues / Next Steps
 - Jellyfin backend untested — JSON shapes may differ
-- Room DB not implemented (queue lost on app kill)
-- Queue persistence on app kill (DataStore or Room)
-- Crossfade audio fade not implemented
-- Gapless not explicitly configured (ExoPlayer may handle natively)
-- Dynamic accent color from album art (Palette API)
-- Playlist CRUD UI (create/edit/delete/add-song)
-- Radio CRUD UI
-- Pull-to-refresh
-- Sleep timer
+- Gapless toggle not wired to ExoPlayer (native gapless on by default; toggle is a no-op)
+- Crossfade is a single-player fade envelope, not overlapping playback (true crossfade needs 2 players / AudioProcessor mixing)
+- Pull-to-refresh missing only on Folders + Radio (present on Home/Albums/Artists/Songs/Genres/Playlists/Tracks/Favorites)
+- Deep links
+- Tablet layout (navigation rail + two-pane)
+- Dynamic accent from album art applied globally (currently only Now Playing backdrop)
+- Room DB optional — queue now persists via DataStore, so not blocking
 
 ---
 

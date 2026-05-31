@@ -22,12 +22,14 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.devop.m_feishin.data.connectivity.ConnectivityObserver
 import com.devop.m_feishin.data.datastore.AppSettings
 import com.devop.m_feishin.data.datastore.AuthPreferences
 import com.devop.m_feishin.data.datastore.SettingsPreferences
 import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.player.PlaybackService
 import com.devop.m_feishin.ui.components.MiniPlayer
+import com.devop.m_feishin.ui.components.OfflineBanner
 import com.devop.m_feishin.ui.navigation.AppNavigation
 import com.devop.m_feishin.ui.navigation.Routes
 import com.devop.m_feishin.ui.theme.FeishinTheme
@@ -40,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var authPreferences: AuthPreferences
     @Inject lateinit var settingsPreferences: SettingsPreferences
+    @Inject lateinit var connectivityObserver: ConnectivityObserver
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -68,7 +71,11 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = settings.dynamicColors,
             ) {
                 val playerViewModel: PlayerViewModel = hiltViewModel()
-                MainScaffold(playerViewModel = playerViewModel, authPreferences = authPreferences)
+                MainScaffold(
+                    playerViewModel = playerViewModel,
+                    authPreferences = authPreferences,
+                    connectivityObserver = connectivityObserver,
+                )
             }
         }
     }
@@ -85,12 +92,14 @@ data class BottomNavItem(
 fun MainScaffold(
     playerViewModel: PlayerViewModel,
     authPreferences: AuthPreferences,
+    connectivityObserver: ConnectivityObserver,
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val playerState by playerViewModel.uiState.collectAsState()
     val currentServer by authPreferences.currentServer.collectAsState(initial = null)
+    val isOnline by connectivityObserver.isOnline.collectAsState(initial = true)
 
     val bottomNavItems = listOf(
         BottomNavItem(Routes.Home.route, "Home", Icons.Default.Home),
@@ -105,8 +114,9 @@ fun MainScaffold(
 
     Scaffold(
         bottomBar = {
-            if (!isFullScreen) {
-                Column {
+            Column {
+                OfflineBanner(isOnline = isOnline)
+                if (!isFullScreen) {
                     MiniPlayer(
                         song = playerState.currentSong,
                         isPlaying = playerState.isPlaying,
