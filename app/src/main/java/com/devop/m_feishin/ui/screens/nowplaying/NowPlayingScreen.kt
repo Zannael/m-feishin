@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.devop.m_feishin.domain.model.*
+import com.devop.m_feishin.player.PlaybackStatus
 import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.ui.components.*
 import com.devop.m_feishin.ui.theme.rememberDominantColor
@@ -305,6 +306,10 @@ private fun NowPlayingTab(
         // Seek bar
         ProgressBar(playerViewModel = playerViewModel)
 
+        // Playback status text (Buffering / Connecting / Error) so the user always
+        // knows what the player is doing beyond the play/pause icon.
+        PlaybackStatusText(playerViewModel = playerViewModel)
+
         Spacer(Modifier.height(8.dp))
 
         // Main controls
@@ -347,6 +352,31 @@ private fun ProgressBar(playerViewModel: PlayerViewModel) {
 }
 
 @Composable
+private fun PlaybackStatusText(playerViewModel: PlayerViewModel) {
+    val state by playerViewModel.uiState.collectAsState()
+    val text = when {
+        state.playbackStatus == PlaybackStatus.ERROR -> "Playback error — tap play to retry"
+        state.playbackStatus == PlaybackStatus.LOADING -> "Connecting…"
+        state.playbackStatus == PlaybackStatus.BUFFERING -> "Buffering…"
+        else -> null
+    }
+    Box(
+        modifier = Modifier.fillMaxWidth().height(18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (text != null) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (state.playbackStatus == PlaybackStatus.ERROR)
+                    MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun MainControls(playerViewModel: PlayerViewModel) {
     val state by playerViewModel.uiState.collectAsState()
 
@@ -366,11 +396,23 @@ private fun MainControls(playerViewModel: PlayerViewModel) {
             modifier = Modifier.size(64.dp),
             containerColor = MaterialTheme.colorScheme.primary,
         ) {
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = "Play/Pause",
-                modifier = Modifier.size(36.dp),
-            )
+            Box(contentAlignment = Alignment.Center) {
+                if (state.isBuffering) {
+                    // Buffering/loading: spinner replaces the icon so the user knows the
+                    // player is waiting on data rather than just paused.
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(36.dp),
+                        strokeWidth = 3.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            }
         }
         IconButton(onClick = { playerViewModel.seekToNext() }, modifier = Modifier.size(52.dp)) {
             Icon(Icons.Default.SkipNext, "Next", modifier = Modifier.size(36.dp))

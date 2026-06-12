@@ -18,6 +18,8 @@ data class PlayerUiState(
     val queue: List<QueueSong> = emptyList(),
     val currentIndex: Int = 0,
     val isPlaying: Boolean = false,
+    val playbackStatus: PlaybackStatus = PlaybackStatus.IDLE,
+    val playbackError: String? = null,
     val position: Long = 0L,
     val duration: Long = 0L,
     val audioSessionId: Int = 0,
@@ -25,7 +27,11 @@ data class PlayerUiState(
     val shuffleMode: ShuffleMode = ShuffleMode.NONE,
     val volume: Float = 1.0f,
     val speed: Float = 1.0f,
-)
+) {
+    /** True whenever the player is waiting on data — initial load or a mid-stream stall. */
+    val isBuffering: Boolean
+        get() = playbackStatus == PlaybackStatus.LOADING || playbackStatus == PlaybackStatus.BUFFERING
+}
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
@@ -51,6 +57,8 @@ class PlayerViewModel @Inject constructor(
         playerController.currentPosition,
         playerController.duration,
         playerController.audioSessionId,
+        playerController.playbackStatus,
+        playerController.playbackError,
     ) { values ->
         val currentSong = values[0] as QueueSong?
         @Suppress("UNCHECKED_CAST")
@@ -62,11 +70,15 @@ class PlayerViewModel @Inject constructor(
         val position = values[6] as Long
         val duration = values[7] as Long
         val audioSessionId = values[8] as Int
+        val playbackStatus = values[9] as PlaybackStatus
+        val playbackError = values[10] as String?
         PlayerUiState(
             currentSong = currentSong,
             queue = queue,
             currentIndex = currentIndex,
             isPlaying = isPlaying,
+            playbackStatus = playbackStatus,
+            playbackError = playbackError,
             repeatMode = repeatMode,
             shuffleMode = shuffleMode,
             position = position,

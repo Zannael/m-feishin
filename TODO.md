@@ -286,6 +286,22 @@ All dispatched via ApiController → per-server Repository. No separate Reposito
 
 ---
 
+## Audio Streaming & Playback UX (2026-06)
+- [x] Explicit playback states (`PlaybackStatus`: idle/loading/buffering/playing/paused/error) surfaced via `PlayerController.playbackStatus` + `playbackError`, exposed through `PlayerUiState.isBuffering`
+- [x] Buffering UI: spinner over Now Playing play/pause FAB and in mini player; status text ("Connecting…/Buffering…/Playback error")
+- [x] On-disk media cache (`MediaCacheModule` → `SimpleCache` 512 MB LRU + `CacheDataSource`) so replays and backward seeks reuse downloaded audio instead of re-fetching
+- [x] Tuned `LoadControl`: 30s/120s buffer targets + 60s retained back-buffer → small backward seeks are instant, fewer rebuffers on flaky links
+- [x] Navidrome/Subsonic transcoding wired: `PlayerController.streamUrlFor` applies `transcodeEnabled/Format/BitRate` settings to `maxBitRate`/`format` stream params (settings UI already existed)
+- [x] Network-aware resilience: auto re-`prepare()` on connectivity restore after a stream error (`ConnectivityObserver`)
+- [x] Adaptive buffering + prefetch (`AdaptiveLoadControl`): runtime-mutable buffer target caps lookahead — small on cellular/metered & low battery, aggressive on Wi-Fi; recent rebuffering and low bandwidth estimates add headroom to ride out unstable links. Same target governs how much of the next track prefetches.
+- [x] Signals feeding the policy: `ConnectivityObserver.networkStatus` (metered/cellular), `BatteryObserver` (low-power), shared `DefaultBandwidthMeter` estimate, and rebuffer recency tracked inside the LoadControl
+
+### Trade-offs / platform limitations
+- Transcoding is server-side only (Navidrome/Subsonic `stream` params); no client-side adaptive bitrate ladder (single stream, not HLS/DASH), so the bitrate can't change mid-track without a new request
+- Buffer adaptation works by capping lookahead at runtime; the underlying `DefaultLoadControl` min/max (30s/120s) and allocator are still fixed at build, so 120s is the hard ceiling
+- `SimpleCache` is a process singleton (locks its dir); not released explicitly — relies on process death for cleanup
+- Bandwidth estimate is only meaningful after some transfer has occurred; the first track on a cold start uses the network-class default target
+
 ## Known Remaining Issues / Next Steps
 - Jellyfin backend untested — JSON shapes may differ
 - Gapless toggle not wired to ExoPlayer (native gapless on by default; toggle is a no-op)

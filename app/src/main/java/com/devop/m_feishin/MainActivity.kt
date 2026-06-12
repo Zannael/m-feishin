@@ -124,6 +124,7 @@ fun MainScaffold(
                         onTogglePlayPause = { playerViewModel.togglePlayPause() },
                         onNext = { playerViewModel.seekToNext() },
                         onClick = { navController.navigate(Routes.NowPlaying.route) },
+                        isBuffering = playerState.isBuffering,
                     )
                     NavigationBar {
                         bottomNavItems.forEach { item ->

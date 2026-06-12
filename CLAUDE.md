@@ -9,7 +9,7 @@ This repo is a **1:1 port of the Feishin desktop music player to native Android*
 - **`app/`** — the Android port being built (Kotlin + Jetpack Compose + Media3). **This is the active product.**
 - **`tools/feishin/`** — Feishin: the upstream self-hosted music player (Electron + React + TypeScript). Kept as the **reference implementation** to port from, not a build target.
 
-When porting a feature, find its Feishin counterpart under `tools/feishin/src/` and mirror the behavior. `TODO.md` (repo root) tracks port progress phase by phase. The two projects are independent builds with no shared code.
+When porting a feature, find its Feishin counterpart under `tools/feishin/src/` and mirror the behavior. `TODO.md` (repo root) tracks port progress phase by phase. The two projects are independent builds with no shared code. `tools/feishin/` is **gitignored and never pushed** — don't stage or commit anything under it.
 
 > Note: prose in this file and `AGENTS.md` can drift — trust executable config (`build.gradle.kts`, `package.json`, `libs.versions.toml`) when it disagrees.
 
@@ -69,10 +69,13 @@ Read-only reference. Build/run only when verifying upstream behavior. Requires N
 pnpm install            # postinstall runs electron-builder install-app-deps
 pnpm run dev            # Electron dev server
 pnpm run dev:watch      # dev server with main/preload HMR
+pnpm run dev:remote     # remote web control UI
 pnpm run typecheck      # tsconfig.node.json + tsconfig.web.json
 pnpm run lint           # typecheck + eslint + stylelint (--max-warnings=0)
 pnpm run i18next        # regenerate translation files from source
 ```
+
+Focused (faster than full `lint`): `typecheck:node`, `typecheck:web`, `lint-code`, `lint-styles`.
 
 No unit tests; QA is manual, typecheck is the correctness gate.
 

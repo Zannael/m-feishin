@@ -3,12 +3,20 @@ package com.devop.m_feishin.player
 import android.content.Context
 import android.util.Log
 import androidx.media3.common.*
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.devop.m_feishin.data.api.controller.ApiController
+import com.devop.m_feishin.data.connectivity.BatteryObserver
+import com.devop.m_feishin.data.connectivity.ConnectivityObserver
+import com.devop.m_feishin.data.connectivity.NetworkStatus
 import com.devop.m_feishin.data.datastore.QueuePreferences
 import com.devop.m_feishin.data.datastore.SettingsPreferences
 import com.devop.m_feishin.domain.model.*
+import com.devop.m_feishin.domain.repository.MusicRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,17 +30,43 @@ import javax.inject.Singleton
 
 private const val TAG = "M-PlayerController"
 
+@UnstableApi
 @Singleton
 class PlayerController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val apiController: ApiController,
     private val settingsPreferences: SettingsPreferences,
     private val queuePreferences: QueuePreferences,
+    private val cacheDataSourceFactory: CacheDataSource.Factory,
+    private val connectivityObserver: ConnectivityObserver,
+    private val batteryObserver: BatteryObserver,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    // Buffer targets are deliberately generous so playback rides out short network
+    // stalls without rebuffering. The 120s max is an upper bound; AdaptiveLoadControl
+    // caps the *effective* target lower on cellular/low-battery and raises it after
+    // rebuffers. The 60s back-buffer keeps small backward seeks instant.
+    private val loadControl = AdaptiveLoadControl(
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 30_000,
+                /* maxBufferMs = */ 120_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_000,
+            )
+            .setBackBuffer(/* backBufferDurationMs = */ 60_000, /* retainBackBufferFromKeyframe = */ true)
+            .build()
+    )
+
+    // Shared bandwidth meter so the player's transfer estimates and our adaptive policy
+    // agree on how fast the network is.
+    private val bandwidthMeter = DefaultBandwidthMeter.getSingletonInstance(context)
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(context))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
+        .setLoadControl(loadControl)
+        .setBandwidthMeter(bandwidthMeter)
         .setHandleAudioBecomingNoisy(true)
         .build()
 
@@ -52,6 +86,14 @@ class PlayerController @Inject constructor(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    // Explicit playback status (loading / buffering / playing / paused / error) so the
+    // UI can show buffering spinners and error states, not just a play/pause icon.
+    private val _playbackStatus = MutableStateFlow(PlaybackStatus.IDLE)
+    val playbackStatus: StateFlow<PlaybackStatus> = _playbackStatus.asStateFlow()
+
+    private val _playbackError = MutableStateFlow<String?>(null)
+    val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
+
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
 
@@ -65,6 +107,12 @@ class PlayerController @Inject constructor(
     // targetVolume is the user's chosen level; the ticker scales player.volume toward it.
     @Volatile private var targetVolume = 1f
     @Volatile private var crossfadeMs = 0L
+
+    // Snapshot of transcoding preferences, refreshed from settings. Applied when
+    // building stream URLs so the server can downscale bitrate/format on slow links.
+    @Volatile private var transcodeEnabled = false
+    @Volatile private var transcodeFormat = "mp3"
+    @Volatile private var transcodeBitRate = 320
 
     val currentSong: StateFlow<QueueSong?> = combine(queue, currentIndex) { q, idx ->
         q.getOrNull(idx)
@@ -92,11 +140,27 @@ class PlayerController @Inject constructor(
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+                updatePlaybackStatus()
                 if (!isPlaying) scope.launch { persistQueueState() }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                updatePlaybackStatus()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                updatePlaybackStatus()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e(TAG, "playback error", error)
+                _playbackError.value = error.errorCodeName
+                _playbackStatus.value = PlaybackStatus.ERROR
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 _currentIndex.value = player.currentMediaItemIndex
+                _playbackError.value = null
                 scope.launch { persistQueueState() }
             }
 
@@ -123,7 +187,42 @@ class PlayerController @Inject constructor(
                 if (crossfadeMs == 0L) player.volume = settings.volume
                 applyRepeatMode(settings.repeatMode)
                 applyShuffleMode(settings.shuffleMode)
+                transcodeEnabled = settings.transcodeEnabled
+                transcodeFormat = settings.transcodeFormat
+                transcodeBitRate = settings.transcodeBitRate
             }
+        }
+
+        // Network-aware resilience: when connectivity returns after a stream failure,
+        // automatically re-prepare so playback recovers without the user re-tapping.
+        scope.launch {
+            connectivityObserver.isOnline
+                .filter { it }
+                .collect {
+                    if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0 &&
+                        _playbackStatus.value == PlaybackStatus.ERROR
+                    ) {
+                        Log.d(TAG, "network restored — retrying playback")
+                        _playbackError.value = null
+                        player.prepare()
+                    }
+                }
+        }
+
+        // Adaptive buffering/prefetch: recompute the effective buffer target whenever the
+        // network class or battery state changes, and on a slow tick to fold in live
+        // bandwidth and recent-rebuffer signals.
+        scope.launch {
+            combine(
+                connectivityObserver.networkStatus,
+                batteryObserver.batteryStatus,
+            ) { net, batt -> net to batt }
+                .collectLatest { (net, batt) ->
+                    while (true) {
+                        loadControl.targetBufferDurationUs = computeBufferTargetUs(net, batt.lowPower)
+                        delay(3_000)
+                    }
+                }
         }
 
         // Restore queue on startup if resumeOnStart is enabled
@@ -137,7 +236,7 @@ class PlayerController @Inject constructor(
             _currentIndex.value = persisted.currentIndex.coerceIn(0, persisted.songs.lastIndex)
             try {
                 val repo = apiController.getRepository()
-                val mediaItems = persisted.songs.map { buildMediaItem(it, repo.getStreamUrl(it.song)) }
+                val mediaItems = persisted.songs.map { buildMediaItem(it, streamUrlFor(repo, it.song)) }
                 player.setMediaItems(mediaItems, persisted.currentIndex.coerceIn(0, persisted.songs.lastIndex), persisted.positionMs)
                 player.prepare()
             } catch (e: Exception) {
@@ -171,6 +270,50 @@ class PlayerController @Inject constructor(
         val fadeOut = if (remaining < eff) remaining.toFloat() / eff else 1f
         val env = minOf(fadeIn, fadeOut).coerceIn(0f, 1f)
         player.volume = targetVolume * env
+    }
+
+    /**
+     * Maps ExoPlayer's playbackState + playWhenReady into our explicit [PlaybackStatus].
+     * BUFFERING while play is intended = rebuffering/loading; while paused = just paused.
+     */
+    private fun updatePlaybackStatus() {
+        if (_playbackStatus.value == PlaybackStatus.ERROR && player.playerError != null) return
+        _playbackStatus.value = when (player.playbackState) {
+            Player.STATE_IDLE -> PlaybackStatus.IDLE
+            Player.STATE_ENDED -> PlaybackStatus.PAUSED
+            Player.STATE_BUFFERING ->
+                // First fill of the buffer counts as LOADING; a stall mid-stream is BUFFERING.
+                if (player.currentPosition <= 0L) PlaybackStatus.LOADING else PlaybackStatus.BUFFERING
+            Player.STATE_READY ->
+                if (player.playWhenReady) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED
+            else -> PlaybackStatus.IDLE
+        }
+    }
+
+    /**
+     * Policy for how far ahead to buffer (and therefore how aggressively to prefetch the
+     * next track), balancing responsiveness against data use, battery, and stalls:
+     *  - Low battery (unplugged): minimal lookahead — don't burn radio/CPU.
+     *  - Cellular / metered: modest lookahead to limit data and prefetch spend.
+     *  - Wi-Fi / unmetered: aggressive lookahead for gapless, low-latency transitions.
+     * On any non-battery-constrained network, recent rebuffering adds headroom so playback
+     * can ride out an unstable link, and a very low bandwidth estimate nudges it up too.
+     */
+    private fun computeBufferTargetUs(net: NetworkStatus, lowPower: Boolean): Long {
+        val secondsBase = when {
+            lowPower -> 30L
+            net.metered || net.cellular -> 45L
+            else -> 90L
+        }
+        var seconds = secondsBase
+        if (!lowPower) {
+            if (loadControl.rebufferedWithinMs(30_000)) seconds += 45L
+            // < 1.5 Mbps estimate ⇒ treat the link as weak and buffer further ahead.
+            val estimate = bandwidthMeter.bitrateEstimate
+            if (estimate in 1..1_500_000) seconds += 30L
+        }
+        val target = seconds.coerceAtMost(180L) * 1_000_000L
+        return target.coerceAtLeast(AdaptiveLoadControl.MIN_TARGET_US)
     }
 
     private suspend fun persistQueueState() {
@@ -247,7 +390,7 @@ class PlayerController @Inject constructor(
             _currentIndex.value = startIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
 
             val repo = apiController.getRepository()
-            val mediaItems = queueSongs.map { buildMediaItem(it, repo.getStreamUrl(it.song)) }
+            val mediaItems = queueSongs.map { buildMediaItem(it, streamUrlFor(repo, it.song)) }
             player.clearMediaItems()
             player.setMediaItems(mediaItems, startIndex, C.TIME_UNSET)
             player.prepare()
@@ -266,7 +409,7 @@ class PlayerController @Inject constructor(
             _queue.value = updated
             val repo = apiController.getRepository()
             newItems.forEachIndexed { i, qs ->
-                val mediaItem = buildMediaItem(qs, repo.getStreamUrl(qs.song))
+                val mediaItem = buildMediaItem(qs, streamUrlFor(repo, qs.song))
                 player.addMediaItem(insertAt + i, mediaItem)
             }
             persistQueueState()
@@ -280,7 +423,7 @@ class PlayerController @Inject constructor(
             _queue.value = updated
             val repo = apiController.getRepository()
             newItems.forEach { qs ->
-                player.addMediaItem(buildMediaItem(qs, repo.getStreamUrl(qs.song)))
+                player.addMediaItem(buildMediaItem(qs, streamUrlFor(repo, qs.song)))
             }
             persistQueueState()
         }
@@ -318,6 +461,18 @@ class PlayerController @Inject constructor(
     }
 
     // ─── URL building ─────────────────────────────────────────────────────────
+
+    /**
+     * Stream URL honouring the user's transcoding preference. When enabled, the server
+     * downscales to [transcodeFormat]/[transcodeBitRate]; otherwise the original is served.
+     */
+    private fun streamUrlFor(repo: MusicRepository, song: Song): String {
+        return if (transcodeEnabled) {
+            repo.getStreamUrl(song, bitRate = transcodeBitRate, format = transcodeFormat)
+        } else {
+            repo.getStreamUrl(song)
+        }
+    }
 
     private fun buildMediaItem(qs: QueueSong, streamUrl: String): MediaItem {
         val song = qs.song
