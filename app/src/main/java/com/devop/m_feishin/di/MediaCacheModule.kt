@@ -7,6 +7,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.devop.m_feishin.diagnostics.PlaybackDiagnostics
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -44,9 +45,13 @@ object MediaCacheModule {
      */
     @Provides
     @Singleton
-    fun provideCacheDataSourceFactory(cache: SimpleCache): CacheDataSource.Factory {
+    fun provideCacheDataSourceFactory(
+        cache: SimpleCache,
+        diagnostics: PlaybackDiagnostics,
+    ): CacheDataSource.Factory {
         val upstream = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
+            .setTransferListener(diagnostics.httpTransferListener)
         return CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)

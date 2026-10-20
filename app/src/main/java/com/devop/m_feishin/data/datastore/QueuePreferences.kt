@@ -52,12 +52,17 @@ class QueuePreferences @Inject constructor(
         )
     }
 
-    suspend fun saveQueueContent(queue: List<QueueSong>, currentIndex: Int, upNext: List<String>) {
+    /** Returns the encoded queue length in chars (for diagnostics). */
+    suspend fun saveQueueContent(queue: List<QueueSong>, currentIndex: Int, upNext: List<String>): Int {
+        var chars = 0
         dataStore.edit { prefs ->
-            prefs[Keys.QUEUE_JSON] = if (queue.isEmpty()) "" else json.encodeToString(queue)
+            val queueJson = if (queue.isEmpty()) "" else json.encodeToString(queue)
+            chars = queueJson.length
+            prefs[Keys.QUEUE_JSON] = queueJson
             prefs[Keys.CURRENT_INDEX] = currentIndex
             prefs[Keys.UP_NEXT_JSON] = if (upNext.isEmpty()) "" else json.encodeToString(upNext)
         }
+        return chars
     }
 
     suspend fun savePlaybackPosition(currentIndex: Int, positionMs: Long) {

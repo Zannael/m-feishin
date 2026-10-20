@@ -22,6 +22,7 @@ import com.devop.m_feishin.data.api.controller.ApiController
 import com.devop.m_feishin.data.datastore.AuthPreferences
 import com.devop.m_feishin.data.datastore.AppSettings
 import com.devop.m_feishin.data.datastore.SettingsPreferences
+import com.devop.m_feishin.diagnostics.PlaybackDiagnostics
 import com.devop.m_feishin.domain.model.MusicFolder
 import com.devop.m_feishin.domain.model.ServerListItem
 import com.devop.m_feishin.domain.model.ServerType
@@ -35,7 +36,15 @@ class SettingsViewModel @Inject constructor(
     private val apiController: ApiController,
     private val settingsPreferences: SettingsPreferences,
     private val authPreferences: AuthPreferences,
+    private val diagnostics: PlaybackDiagnostics,
 ) : ViewModel() {
+    fun diagnosticsSizeKb(): Long = diagnostics.sizeBytes() / 1024
+
+    /** Bundles the diagnostics log into a file under cacheDir/exports and hands it back for sharing. */
+    fun exportDiagnostics(onReady: (java.io.File) -> Unit) {
+        viewModelScope.launch { onReady(diagnostics.export()) }
+    }
+
     val settings: StateFlow<AppSettings> = settingsPreferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
@@ -419,6 +428,29 @@ fun SettingsScreen(
                         modifier = Modifier.clickable { showLyricProvidersDialog = true },
                     )
                 }
+            }
+
+            item {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                ListItem(
+                    headlineContent = { Text("Export playback diagnostics") },
+                    supportingContent = { Text("Share the playback log (${viewModel.diagnosticsSizeKb()} KB) to report buffering issues") },
+                    leadingContent = { Icon(Icons.Default.BugReport, null) },
+                    modifier = Modifier.clickable {
+                        viewModel.exportDiagnostics { file ->
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                context, "${context.packageName}.fileprovider", file,
+                            )
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, file.name)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Export diagnostics"))
+                        }
+                    },
+                )
             }
 
             item { HorizontalDivider() }

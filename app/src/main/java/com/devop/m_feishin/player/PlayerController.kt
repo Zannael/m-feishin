@@ -7,6 +7,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -16,6 +20,7 @@ import com.devop.m_feishin.data.connectivity.ConnectivityObserver
 import com.devop.m_feishin.data.connectivity.NetworkStatus
 import com.devop.m_feishin.data.datastore.QueuePreferences
 import com.devop.m_feishin.data.datastore.SettingsPreferences
+import com.devop.m_feishin.diagnostics.PlaybackDiagnostics
 import com.devop.m_feishin.domain.model.*
 import com.devop.m_feishin.domain.repository.MusicRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -59,6 +64,7 @@ class PlayerController @Inject constructor(
     private val cacheDataSourceFactory: CacheDataSource.Factory,
     private val connectivityObserver: ConnectivityObserver,
     private val batteryObserver: BatteryObserver,
+    private val diagnostics: PlaybackDiagnostics,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -86,7 +92,18 @@ class PlayerController @Inject constructor(
         .setLoadControl(loadControl)
         .setBandwidthMeter(bandwidthMeter)
         .setHandleAudioBecomingNoisy(true)
+        // Hold wake + Wi-Fi locks while playing or buffering. Without them the CPU and radio
+        // may sleep during a screen-off rebuffer (no audio output holds a wake lock then).
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
+
+    // ─── Diagnostics state (main thread) ─────────────────────────────────────
+    private val stallTimes = ArrayDeque<Long>()
+    private var stallStartedAt = 0L
+    private var lastSeekAt = 0L
+    private var lastStormSnapshotAt = 0L
+    private var lastBandwidthLogAt = 0L
+    private var wasReady = false
 
     // ─── Queue state ──────────────────────────────────────────────────────────
     private val _queue = MutableStateFlow<List<QueueSong>>(emptyList())
@@ -159,8 +176,14 @@ class PlayerController @Inject constructor(
                 runCatching {
                     when (request) {
                         is QueueContentPersistenceRequest.Save -> {
-                            queuePreferences.saveQueueContent(request.queue, request.currentIndex, request.upNext)
+                            val start = android.os.SystemClock.elapsedRealtime()
+                            val chars = queuePreferences.saveQueueContent(request.queue, request.currentIndex, request.upNext)
                             queuePreferences.savePlaybackPosition(request.currentIndex, request.positionMs)
+                            diagnostics.log(
+                                "PERSIST",
+                                "queue songs=${request.queue.size} jsonChars=$chars " +
+                                    "ms=${android.os.SystemClock.elapsedRealtime() - start}",
+                            )
                         }
                         QueueContentPersistenceRequest.Clear -> queuePreferences.clear()
                     }
@@ -170,7 +193,10 @@ class PlayerController @Inject constructor(
         scope.launch {
             playbackPositionPersistenceRequests.collect { request ->
                 runCatching {
+                    val start = android.os.SystemClock.elapsedRealtime()
                     queuePreferences.savePlaybackPosition(request.currentIndex, request.positionMs)
+                    val ms = android.os.SystemClock.elapsedRealtime() - start
+                    if (ms >= 100) diagnostics.log("PERSIST", "position slow ms=$ms")
                 }.onFailure { Log.w(TAG, "playback position persist failed", it) }
             }
         }
@@ -250,6 +276,20 @@ class PlayerController @Inject constructor(
         })
 
         _audioSessionId.value = player.audioSessionId
+
+        scope.launch {
+            while (true) {
+                delay(60_000)
+                if (player.playWhenReady && player.mediaItemCount > 0) {
+                    diagnostics.snapshot("HEARTBEAT", diagnosticState())
+                }
+            }
+        }
+        scope.launch {
+            connectivityObserver.networkStatus.distinctUntilChanged().collect {
+                diagnostics.log("NET", "online=${it.online} cellular=${it.cellular} metered=${it.metered}")
+            }
+        }
 
         scope.launch {
             settingsPreferences.settings.collect { settings ->
@@ -705,6 +745,188 @@ class PlayerController @Inject constructor(
     fun playAt(index: Int) {
         player.seekTo(index, C.TIME_UNSET)
         player.play()
+    }
+
+    // ─── Diagnostics ──────────────────────────────────────────────────────────
+
+    private fun diagnosticState(): String {
+        val f = player.audioFormat
+        return "state=${stateName(player.playbackState)} pwr=${player.playWhenReady} " +
+            "playing=${player.isPlaying} pos=${player.currentPosition} " +
+            "buffered=${player.totalBufferedDuration}ms loading=${player.isLoading} " +
+            "idx=${player.currentMediaItemIndex}/${player.mediaItemCount} " +
+            "bw=${bandwidthMeter.bitrateEstimate / 1000}kbps " +
+            "target=${loadControl.targetBufferDurationUs / 1_000_000}s stalls2m=${stallTimes.size} " +
+            "fmt=${f?.sampleMimeType}/${f?.bitrate}/${f?.sampleRate} " +
+            "transcode=${if (transcodeEnabled) "$transcodeFormat@$transcodeBitRate" else "off"} " +
+            "queue=${_queue.value.size}"
+    }
+
+    private fun stateName(state: Int) = when (state) {
+        Player.STATE_IDLE -> "IDLE"
+        Player.STATE_BUFFERING -> "BUFFERING"
+        Player.STATE_READY -> "READY"
+        Player.STATE_ENDED -> "ENDED"
+        else -> "?$state"
+    }
+
+    private val diagnosticsListener = object : AnalyticsListener {
+        override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            diagnostics.log(
+                "PLAYER",
+                "state=${stateName(state)} pwr=${player.playWhenReady} pos=${player.currentPosition} " +
+                    "buffered=${player.totalBufferedDuration}ms",
+            )
+            if (state == Player.STATE_BUFFERING && wasReady && player.playWhenReady && now - lastSeekAt > 1_000) {
+                // Mid-stream stall (not a seek or track start)
+                stallStartedAt = now
+                stallTimes.addLast(now)
+                while (stallTimes.isNotEmpty() && now - stallTimes.first() > 120_000) stallTimes.removeFirst()
+                diagnostics.snapshot("STALL", diagnosticState())
+                if (stallTimes.size >= 3 && now - lastStormSnapshotAt > 60_000) {
+                    lastStormSnapshotAt = now
+                    diagnostics.snapshot("STALL_STORM", diagnosticState())
+                }
+            } else if (state == Player.STATE_READY && stallStartedAt != 0L) {
+                diagnostics.log("STALL_END", "ms=${now - stallStartedAt} buffered=${player.totalBufferedDuration}ms")
+                stallStartedAt = 0L
+            }
+            wasReady = state == Player.STATE_READY
+        }
+
+        override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) {
+            val why = when (reason) {
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> "user"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "audioFocusLoss"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "becomingNoisy"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE -> "remote"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> "endOfItem"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> "suppressedTooLong"
+                else -> "?$reason"
+            }
+            diagnostics.log("PLAYER", "playWhenReady=$playWhenReady reason=$why")
+        }
+
+        override fun onPositionDiscontinuity(
+            eventTime: AnalyticsListener.EventTime,
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                lastSeekAt = android.os.SystemClock.elapsedRealtime()
+                diagnostics.log("PLAYER", "seek ${oldPosition.positionMs} -> ${newPosition.positionMs}")
+            }
+        }
+
+        override fun onIsLoadingChanged(eventTime: AnalyticsListener.EventTime, isLoading: Boolean) {
+            diagnostics.log("LOAD", "isLoading=$isLoading buffered=${player.totalBufferedDuration}ms")
+        }
+
+        override fun onLoadStarted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+            retryCount: Int,
+        ) {
+            diagnostics.log(
+                "LOAD",
+                "start retry=$retryCount pos=${loadEventInfo.dataSpec.position} " +
+                    "url=${PlaybackDiagnostics.sanitize(loadEventInfo.uri)}",
+            )
+        }
+
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+        ) {
+            diagnostics.log("LOAD", "done bytes=${loadEventInfo.bytesLoaded} ms=${loadEventInfo.loadDurationMs}")
+        }
+
+        override fun onLoadCanceled(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+        ) {
+            diagnostics.log("LOAD", "canceled bytes=${loadEventInfo.bytesLoaded} ms=${loadEventInfo.loadDurationMs}")
+        }
+
+        override fun onLoadError(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+            error: java.io.IOException,
+            wasCanceled: Boolean,
+        ) {
+            val code = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            diagnostics.log(
+                "LOAD",
+                "error canceled=$wasCanceled code=$code bytes=${loadEventInfo.bytesLoaded} " +
+                    "ms=${loadEventInfo.loadDurationMs} cause=${causeChain(error)}",
+            )
+        }
+
+        override fun onBandwidthEstimate(
+            eventTime: AnalyticsListener.EventTime,
+            totalLoadTimeMs: Int,
+            totalBytesLoaded: Long,
+            bitrateEstimate: Long,
+        ) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastBandwidthLogAt < 30_000) return
+            lastBandwidthLogAt = now
+            diagnostics.log("BW", "estimate=${bitrateEstimate / 1000}kbps sample=${totalBytesLoaded}B/${totalLoadTimeMs}ms")
+        }
+
+        override fun onAudioInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+        ) {
+            diagnostics.log(
+                "FORMAT",
+                "mime=${format.sampleMimeType} bitrate=${format.bitrate} rate=${format.sampleRate} ch=${format.channelCount}",
+            )
+        }
+
+        override fun onAudioUnderrun(
+            eventTime: AnalyticsListener.EventTime,
+            bufferSize: Int,
+            bufferSizeMs: Long,
+            elapsedSinceLastFeedMs: Long,
+        ) {
+            // Audio output starved while data was available: points to CPU starvation, not network.
+            diagnostics.snapshot("UNDERRUN", "bufferMs=$bufferSizeMs sinceFeedMs=$elapsedSinceLastFeedMs ${diagnosticState()}")
+        }
+
+        override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+            diagnostics.log("AUDIO", "sinkError ${causeChain(audioSinkError)}")
+        }
+
+        override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
+            diagnostics.snapshot("ERROR", "code=${error.errorCodeName} cause=${causeChain(error)} ${diagnosticState()}")
+        }
+
+        override fun onMediaItemTransition(eventTime: AnalyticsListener.EventTime, mediaItem: MediaItem?, reason: Int) {
+            diagnostics.log("PLAYER", "transition reason=$reason idx=${player.currentMediaItemIndex}/${player.mediaItemCount}")
+        }
+    }
+
+    init {
+        // Separate init: must run after diagnosticsListener is initialized.
+        player.addAnalyticsListener(diagnosticsListener)
+    }
+
+    private fun causeChain(error: Throwable): String {
+        val parts = mutableListOf<String>()
+        var cause: Throwable? = error
+        while (cause != null && parts.size < 5) {
+            parts += "${cause.javaClass.simpleName}(${cause.message?.take(120)})"
+            cause = cause.cause
+        }
+        return parts.joinToString(" > ")
     }
 
     // ─── URL building ─────────────────────────────────────────────────────────

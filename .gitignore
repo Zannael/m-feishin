@@ -25,3 +25,7 @@ tools/feishin/
 # Optional local tooling noise
 .idea/
 .vscode/
+
+# Release signing secrets
+keystore.properties
+*.jks
