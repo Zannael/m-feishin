@@ -2,6 +2,7 @@ package com.devop.m_feishin.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.util.Log
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -20,6 +21,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        Log.d(TAG, "Playback service created")
         val player = playerController.player
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         val pendingIntent = PendingIntent.getActivity(
@@ -29,6 +31,21 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(pendingIntent)
             .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                ): MediaSession.ConnectionResult {
+                    Log.d(TAG, "Controller connected: ${controller.packageName}")
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession).build()
+                }
+
+                override fun onDisconnected(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                ) {
+                    Log.d(TAG, "Controller disconnected: ${controller.packageName}")
+                }
+
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -43,6 +60,7 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+        Log.d(TAG, "MediaSession created")
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -55,11 +73,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        // The player belongs to the application-scoped PlayerController and may outlive
+        // this service instance; only this service's session is torn down here.
+        mediaSession?.release()
         mediaSession = null
+        Log.d(TAG, "MediaSession released; service destroyed")
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "M-PlaybackService"
     }
 }

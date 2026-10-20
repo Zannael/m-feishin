@@ -201,7 +201,7 @@ interface JellyfinApi {
         @Query("AlbumIds") albumIds: String? = null,
         @Query("GenreIds") genreIds: String? = null,
         @Query("ParentId") parentId: String? = null,
-        @Query("Fields") fields: String = "AudioInfo,Genres,MediaSources,Overview,ParentId,Path,People,ProviderIds,SortName,Tags,Taglines",
+        @Query("Fields") fields: String = "SortName,UserData,Genres,ChildCount",
         @Query("EnableImageTypes") enableImageTypes: String = "Primary,Backdrop,Banner,Thumb",
         @Query("EnableImages") enableImages: Boolean = true,
     ): JfItemsResponse
@@ -301,7 +301,7 @@ interface JellyfinApi {
         @Path("itemId") itemId: String,
         @Query("UserId") userId: String,
         @Query("Limit") limit: Int = 50,
-        @Query("Fields") fields: String = "AudioInfo,Genres,MediaSources,SortName",
+        @Query("Fields") fields: String = "SortName,UserData,Genres",
     ): JfItemsResponse
 
     @GET("Artists/{artistId}/Similar")

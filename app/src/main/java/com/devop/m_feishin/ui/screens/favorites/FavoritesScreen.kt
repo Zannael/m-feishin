@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -60,8 +61,8 @@ fun FavoritesScreen(
     onArtistClick: (String) -> Unit,
     viewModel: FavoritesViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
-    val playerState by playerViewModel.uiState.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) }
 
     Scaffold(topBar = {

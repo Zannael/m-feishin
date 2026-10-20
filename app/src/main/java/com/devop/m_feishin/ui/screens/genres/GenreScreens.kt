@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -69,7 +70,7 @@ fun GenreListScreen(
     viewModel: GenreViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(Unit) { viewModel.loadGenres() }
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("Genres") }) }) { padding ->
         when {
@@ -112,8 +113,8 @@ fun GenreDetailScreen(
     viewModel: GenreViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(genreId) { viewModel.loadGenreSongs(genreId) }
-    val state by viewModel.state.collectAsState()
-    val playerState by playerViewModel.uiState.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
 
     Scaffold(topBar = {
         TopAppBar(

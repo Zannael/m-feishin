@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.devop.m_feishin.domain.model.AlbumListSort
 import com.devop.m_feishin.domain.model.SortOrder
 import com.devop.m_feishin.player.PlayerViewModel
@@ -22,7 +23,7 @@ fun AlbumListScreen(
     onAlbumClick: (String) -> Unit,
     viewModel: AlbumViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.listState.collectAsState()
+    val state by viewModel.listState.collectAsStateWithLifecycle()
     var showSortMenu by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }

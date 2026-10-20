@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.ui.components.*
 
@@ -21,7 +22,7 @@ fun ArtistListScreen(
     viewModel: ArtistViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(Unit) { viewModel.initList(isAlbumArtist = false) }
-    val state by viewModel.listState.collectAsState()
+    val state by viewModel.listState.collectAsStateWithLifecycle()
     var contextArtist by remember { mutableStateOf<com.devop.m_feishin.domain.model.AlbumArtist?>(null) }
 
     Scaffold(topBar = {
@@ -90,7 +91,7 @@ fun AlbumArtistListScreen(
     viewModel: ArtistViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(Unit) { viewModel.initList(isAlbumArtist = true) }
-    val state by viewModel.listState.collectAsState()
+    val state by viewModel.listState.collectAsStateWithLifecycle()
     var contextArtist by remember { mutableStateOf<com.devop.m_feishin.domain.model.AlbumArtist?>(null) }
 
     Scaffold(topBar = {

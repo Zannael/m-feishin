@@ -12,12 +12,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
 import com.devop.m_feishin.domain.model.*
 import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.ui.components.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -41,27 +44,65 @@ class SongListViewModel @Inject constructor(
 
     private var page = 0
     private val pageSize = 100
+    private var loadJob: Job? = null
+    private var loadGeneration = 0L
+    private var reachedEnd = false
 
     init { load() }
 
     fun load(reset: Boolean = true) {
-        if (reset) { page = 0; _state.update { it.copy(isLoading = true, error = null) } }
-        else _state.update { it.copy(isLoadingMore = true) }
-        viewModelScope.launch {
-            runCatching {
-                val s = _state.value
+        if (!reset && (loadJob?.isActive == true || reachedEnd)) return
+
+        if (reset) {
+            loadJob?.cancel()
+            page = 0
+            reachedEnd = false
+            _state.update { it.copy(isLoading = true, isLoadingMore = false, error = null, totalCount = null) }
+        } else {
+            _state.update { it.copy(isLoadingMore = true, error = null) }
+        }
+        val generation = ++loadGeneration
+        val currentState = _state.value
+        val startIndex = page * pageSize
+        loadJob = viewModelScope.launch {
+            try {
                 val response = apiController.getRepository().getSongList(
-                    SongListQuery(sortBy = s.sortBy, sortOrder = s.sortOrder, limit = pageSize, startIndex = page * pageSize)
+                    SongListQuery(
+                        sortBy = currentState.sortBy,
+                        sortOrder = currentState.sortOrder,
+                        limit = pageSize,
+                        startIndex = startIndex,
+                    ),
                 )
-                val songs = if (reset) response.items else _state.value.songs + response.items
-                _state.update { it.copy(songs = songs, isLoading = false, isLoadingMore = false, totalCount = response.totalRecordCount) }
-                page++
-            }.onFailure { e -> _state.update { it.copy(isLoading = false, isLoadingMore = false, error = e.message) } }
+                if (generation != loadGeneration) return@launch
+
+                val existingSongs = if (reset) emptyList() else _state.value.songs
+                val knownIds = existingSongs.mapTo(mutableSetOf()) { it.id }
+                val newSongs = response.items.filter { knownIds.add(it.id) }
+                val songs = existingSongs + newSongs
+                reachedEnd = response.items.isEmpty() || response.items.size < pageSize || newSongs.isEmpty() ||
+                    (response.totalRecordCount != null && songs.size >= response.totalRecordCount)
+                if (!reachedEnd) page++
+                _state.update {
+                    it.copy(
+                        songs = songs,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        totalCount = response.totalRecordCount,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (generation == loadGeneration) {
+                    _state.update { it.copy(isLoading = false, isLoadingMore = false, error = error.message) }
+                }
+            }
         }
     }
 
     fun loadMore() {
-        if (_state.value.isLoadingMore) return
+        if (loadJob?.isActive == true || _state.value.isLoadingMore || reachedEnd) return
         val total = _state.value.totalCount
         if (total != null && _state.value.songs.size >= total) return
         load(reset = false)
@@ -75,8 +116,8 @@ fun SongListScreen(
     onBack: () -> Unit,
     viewModel: SongListViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
-    val playerState by playerViewModel.uiState.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
     var contextSong by remember { mutableStateOf<Song?>(null) }
     var pickerSong by remember { mutableStateOf<Song?>(null) }
     var showPlaylistPicker by remember { mutableStateOf(false) }

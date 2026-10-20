@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -97,7 +98,7 @@ fun SearchScreen(
     onSongClick: (Song) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("All", "Albums", "Artists", "Songs")
     var contextSong by remember { mutableStateOf<Song?>(null) }

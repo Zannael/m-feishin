@@ -23,6 +23,7 @@ data class ArtistDetailUiState(
     val artist: AlbumArtist? = null,
     val albums: List<Album> = emptyList(),
     val topSongs: List<Song> = emptyList(),
+    val allSongs: List<Song> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null,
 )
@@ -102,7 +103,14 @@ class ArtistViewModel @Inject constructor(
                     artistIds = listOf(id),
                 )).items
                 val topSongs = repo.getAlbumArtistTopSongs(id, artist.name, 10)
-                _detailState.update { it.copy(artist = artist, albums = albums, topSongs = topSongs, isLoading = false) }
+                val allSongs = repo.getSongList(SongListQuery(
+                    sortBy = SongListSort.ALBUM,
+                    sortOrder = SortOrder.ASC,
+                    limit = 500,
+                    startIndex = 0,
+                    albumArtistIds = listOf(id),
+                )).items
+                _detailState.update { it.copy(artist = artist, albums = albums, topSongs = topSongs, allSongs = allSongs, isLoading = false) }
             }.onFailure { e ->
                 _detailState.update { it.copy(isLoading = false, error = e.message) }
             }

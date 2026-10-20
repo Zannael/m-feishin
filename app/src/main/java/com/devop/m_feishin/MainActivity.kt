@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -33,12 +35,14 @@ import com.devop.m_feishin.ui.components.OfflineBanner
 import com.devop.m_feishin.ui.navigation.AppNavigation
 import com.devop.m_feishin.ui.navigation.Routes
 import com.devop.m_feishin.ui.theme.FeishinTheme
-import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
+import com.google.common.util.concurrent.ListenableFuture
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
 
     @Inject lateinit var authPreferences: AuthPreferences
     @Inject lateinit var settingsPreferences: SettingsPreferences
@@ -52,18 +56,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val sessionToken = SessionToken(
+            applicationContext,
+            ComponentName(applicationContext, PlaybackService::class.java),
+        )
+        mediaControllerFuture = MediaController.Builder(applicationContext, sessionToken).buildAsync()
+        Log.d(TAG, "MediaController connection requested")
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        // Bind MediaController to PlaybackService
-        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        MediaController.Builder(this, sessionToken).buildAsync().also { future ->
-            future.addListener({}, MoreExecutors.directExecutor())
-        }
-
         setContent {
-            val settings by settingsPreferences.settings.collectAsState(initial = AppSettings())
+            val settings by settingsPreferences.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
             val isDarkTheme = settings.theme != "defaultLight"
 
             FeishinTheme(
@@ -78,6 +83,17 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        mediaControllerFuture?.let(MediaController::releaseFuture)
+        mediaControllerFuture = null
+        Log.d(TAG, "MediaController connection released")
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "M-MainActivity"
     }
 }
 
@@ -97,9 +113,9 @@ fun MainScaffold(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val playerState by playerViewModel.uiState.collectAsState()
-    val currentServer by authPreferences.currentServer.collectAsState(initial = null)
-    val isOnline by connectivityObserver.isOnline.collectAsState(initial = true)
+    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val currentServer by authPreferences.currentServer.collectAsStateWithLifecycle(initialValue = null)
+    val isOnline by connectivityObserver.isOnline.collectAsStateWithLifecycle(initialValue = true)
 
     val bottomNavItems = listOf(
         BottomNavItem(Routes.Home.route, "Home", Icons.Default.Home),

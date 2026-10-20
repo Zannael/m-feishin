@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.devop.m_feishin.domain.model.ServerListItem
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -23,8 +24,8 @@ fun ServerListScreen(
     onAddServer: () -> Unit,
     viewModel: ServerListViewModel = hiltViewModel(),
 ) {
-    val servers by viewModel.servers.collectAsState(initial = emptyList())
-    val currentServer by viewModel.currentServer.collectAsState(initial = null)
+    val servers by viewModel.servers.collectAsStateWithLifecycle(initialValue = emptyList())
+    val currentServer by viewModel.currentServer.collectAsStateWithLifecycle(initialValue = null)
 
     Scaffold(
         topBar = {

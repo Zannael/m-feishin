@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -122,7 +123,7 @@ fun PlaylistListScreen(
     viewModel: PlaylistViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(Unit) { viewModel.loadPlaylists() }
-	val state by viewModel.state.collectAsState()
+	val state by viewModel.state.collectAsStateWithLifecycle()
 	var showCreateDialog by remember { mutableStateOf(false) }
 	var contextPlaylist by remember { mutableStateOf<Playlist?>(null) }
 	var createName by remember { mutableStateOf("") }
@@ -235,8 +236,8 @@ fun PlaylistDetailScreen(
     viewModel: PlaylistViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(playlistId) { viewModel.loadPlaylistDetail(playlistId) }
-    val state by viewModel.state.collectAsState()
-	val playerState by playerViewModel.uiState.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+	val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
 	var contextSong by remember { mutableStateOf<Song?>(null) }
 	var pickerSong by remember { mutableStateOf<Song?>(null) }
 	var showPlaylistPicker by remember { mutableStateOf(false) }

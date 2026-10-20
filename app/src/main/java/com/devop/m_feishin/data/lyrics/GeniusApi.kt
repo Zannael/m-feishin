@@ -9,8 +9,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 
 private const val SEARCH_URL = "https://genius.com/api/search/song"
+private const val MAX_LYRICS_HTML_BYTES = 2 * 1024 * 1024
 
 private val excludeAttrPattern = Regex(
     """<[^>]+data-exclude-from-selection="true"[^>]*>.*?</[^>]+>""",
@@ -70,7 +72,7 @@ class GeniusProvider(
         val html = runCatching {
             httpClient.newCall(Request.Builder().url(id).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                resp.body?.string()
+                resp.body?.readBoundedUtf8(MAX_LYRICS_HTML_BYTES)
             }
         }.getOrNull() ?: return@withContext null
         val withNewlines = brPattern.replace(html, "\n")
@@ -87,5 +89,19 @@ class GeniusProvider(
             }
             .toList()
         if (matches.isEmpty()) null else matches.joinToString("\n").trim().takeIf { it.isNotBlank() }
+    }
+}
+
+private fun ResponseBody.readBoundedUtf8(maxBytes: Int): String? {
+    if (contentLength() > maxBytes) return null
+    byteStream().use { input ->
+        val bytes = ByteArray(maxBytes + 1)
+        var offset = 0
+        while (offset <= maxBytes) {
+            val read = input.read(bytes, offset, maxBytes + 1 - offset)
+            if (read < 0) break
+            offset += read
+        }
+        return if (offset > maxBytes) null else bytes.decodeToString(0, offset)
     }
 }

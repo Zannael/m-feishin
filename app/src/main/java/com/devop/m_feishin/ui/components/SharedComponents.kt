@@ -27,7 +27,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.devop.m_feishin.domain.model.*
+import androidx.compose.ui.platform.LocalContext
+import android.net.Uri
 
 // ─── Album art ────────────────────────────────────────────────────────────────
 
@@ -38,8 +41,13 @@ fun AlbumArt(
     shape: RoundedCornerShape = RoundedCornerShape(4.dp),
 ) {
     if (url != null) {
+        val cacheKey = artworkCacheKey(url)
         AsyncImage(
-            model = url,
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(url)
+                .memoryCacheKey(cacheKey)
+                .diskCacheKey(cacheKey)
+                .build(),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = modifier.clip(shape),
@@ -55,6 +63,23 @@ fun AlbumArt(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
         }
     }
+}
+
+private fun artworkCacheKey(url: String): String {
+    val uri = Uri.parse(url)
+    return uri.buildUpon()
+        .clearQuery()
+        .apply {
+            uri.queryParameterNames
+                .asSequence()
+                .filterNot { it in setOf("api_key", "s", "t", "u") }
+                .sorted()
+                .forEach { name ->
+                    uri.getQueryParameters(name).forEach { appendQueryParameter(name, it) }
+                }
+        }
+        .build()
+        .toString()
 }
 
 // ─── Song row ─────────────────────────────────────────────────────────────────

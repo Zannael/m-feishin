@@ -14,6 +14,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -27,14 +28,18 @@ class ApiController @Inject constructor(
         isLenient = true
         coerceInputValues = true
     }
+    private val retrofitByBaseUrl = ConcurrentHashMap<String, Retrofit>()
+    private val repositoryByServer = ConcurrentHashMap<RepositoryKey, MusicRepository>()
 
     private fun buildRetrofit(baseUrl: String): Retrofit {
         val url = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
-        return Retrofit.Builder()
-            .baseUrl(url)
-            .client(okHttpClient)
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build()
+        return retrofitByBaseUrl.getOrPut(url) {
+            Retrofit.Builder()
+                .baseUrl(url)
+                .client(okHttpClient)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+        }
     }
 
     suspend fun getRepository(): MusicRepository {
@@ -47,23 +52,33 @@ class ApiController @Inject constructor(
     }
 
     fun buildRepository(server: ServerListItem, credential: String): MusicRepository {
-        return when (server.type) {
-            ServerType.SUBSONIC, ServerType.NAVIDROME -> {
-                val retrofit = buildRetrofit(server.url)
-                val api = retrofit.create(SubsonicApi::class.java)
-                if (server.type == ServerType.NAVIDROME) {
-                    NavidromeRepository(api, server.url, server.username, credential, server.id)
-                } else {
-                    SubsonicRepository(api, server.url, server.username, credential, server.id)
+        val key = RepositoryKey(server.id, server.url, server.type, server.username, server.userId, credential)
+        return repositoryByServer.getOrPut(key) {
+            when (server.type) {
+                ServerType.SUBSONIC, ServerType.NAVIDROME -> {
+                    val api = buildRetrofit(server.url).create(SubsonicApi::class.java)
+                    if (server.type == ServerType.NAVIDROME) {
+                        NavidromeRepository(api, server.url, server.username, credential, server.id)
+                    } else {
+                        SubsonicRepository(api, server.url, server.username, credential, server.id)
+                    }
                 }
-            }
-            ServerType.JELLYFIN -> {
-                val retrofit = buildRetrofit(server.url)
-                val api = retrofit.create(JellyfinApi::class.java)
-                JellyfinRepository(api, server.url, server.userId ?: "", credential, server.id)
+                ServerType.JELLYFIN -> {
+                    val api = buildRetrofit(server.url).create(JellyfinApi::class.java)
+                    JellyfinRepository(api, server.url, server.userId ?: "", credential, server.id)
+                }
             }
         }
     }
+
+    private data class RepositoryKey(
+        val id: String,
+        val url: String,
+        val type: ServerType,
+        val username: String,
+        val userId: String?,
+        val credential: String,
+    )
 
     private fun withMusicFolderScope(
         repository: MusicRepository,

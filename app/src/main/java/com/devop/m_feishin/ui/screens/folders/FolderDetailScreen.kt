@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -72,8 +73,8 @@ fun FolderDetailScreen(
     viewModel: FolderViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(folderId) { viewModel.loadFolder(folderId) }
-    val state by viewModel.state.collectAsState()
-    val playerState by playerViewModel.uiState.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
     var contextSong by remember { mutableStateOf<Song?>(null) }
     var pickerSong by remember { mutableStateOf<Song?>(null) }
     var showPlaylistPicker by remember { mutableStateOf(false) }

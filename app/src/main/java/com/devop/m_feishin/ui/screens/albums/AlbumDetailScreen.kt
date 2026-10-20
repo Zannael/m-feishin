@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.ui.components.*
@@ -32,8 +33,8 @@ fun AlbumDetailScreen(
     viewModel: AlbumViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(albumId) { viewModel.loadAlbumDetail(albumId) }
-    val state by viewModel.detailState.collectAsState()
-    val playerState by playerViewModel.uiState.collectAsState()
+    val state by viewModel.detailState.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
 
     var contextSong by remember { mutableStateOf<com.devop.m_feishin.domain.model.Song?>(null) }
     var pickerSong by remember { mutableStateOf<com.devop.m_feishin.domain.model.Song?>(null) }

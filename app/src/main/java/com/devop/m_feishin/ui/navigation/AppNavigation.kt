@@ -7,13 +7,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
@@ -49,7 +49,7 @@ fun AppNavigation(
     authPreferences: AuthPreferences,
     modifier: Modifier = androidx.compose.ui.Modifier,
 ) {
-    val currentServer by authPreferences.currentServer.collectAsState(initial = null)
+    val currentServer by authPreferences.currentServer.collectAsStateWithLifecycle(initialValue = null)
     var startDestination by rememberSaveable {
         mutableStateOf(if (currentServer != null) Routes.Home.route else Routes.Login.route)
     }
