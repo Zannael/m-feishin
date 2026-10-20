@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -112,19 +113,40 @@ fun SettingsScreen(
     onManageServers: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val currentServer by viewModel.currentServer.collectAsState()
-    val musicFolders by viewModel.musicFolders.collectAsState()
-    val isLoadingMusicFolders by viewModel.isLoadingMusicFolders.collectAsState()
-    val musicFolderError by viewModel.musicFolderError.collectAsState()
-    val serverInfo by viewModel.serverInfo.collectAsState()
-    val serverInfoLoading by viewModel.serverInfoLoading.collectAsState()
-    val serverInfoError by viewModel.serverInfoError.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val currentServer by viewModel.currentServer.collectAsStateWithLifecycle()
+    val musicFolders by viewModel.musicFolders.collectAsStateWithLifecycle()
+    val isLoadingMusicFolders by viewModel.isLoadingMusicFolders.collectAsStateWithLifecycle()
+    val musicFolderError by viewModel.musicFolderError.collectAsStateWithLifecycle()
+    val serverInfo by viewModel.serverInfo.collectAsStateWithLifecycle()
+    val serverInfoLoading by viewModel.serverInfoLoading.collectAsStateWithLifecycle()
+    val serverInfoError by viewModel.serverInfoError.collectAsStateWithLifecycle()
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showMusicFolderDialog by remember { mutableStateOf(false) }
     var showLyricsSourceDialog by remember { mutableStateOf(false) }
     var showLyricProvidersDialog by remember { mutableStateOf(false) }
     var showServerInfoDialog by remember { mutableStateOf(false) }
+    var pathReplace by remember { mutableStateOf(settings.pathReplace) }
+    var pathReplaceWith by remember { mutableStateOf(settings.pathReplaceWith) }
+
+    LaunchedEffect(settings.pathReplace) {
+        if (settings.pathReplace != pathReplace) pathReplace = settings.pathReplace
+    }
+    LaunchedEffect(settings.pathReplaceWith) {
+        if (settings.pathReplaceWith != pathReplaceWith) pathReplaceWith = settings.pathReplaceWith
+    }
+    LaunchedEffect(pathReplace) {
+        kotlinx.coroutines.delay(500)
+        if (pathReplace != settings.pathReplace) {
+            viewModel.update { copy(pathReplace = pathReplace) }
+        }
+    }
+    LaunchedEffect(pathReplaceWith) {
+        kotlinx.coroutines.delay(500)
+        if (pathReplaceWith != settings.pathReplaceWith) {
+            viewModel.update { copy(pathReplaceWith = pathReplaceWith) }
+        }
+    }
 
     val supportsMusicFolders = currentServer?.type == ServerType.NAVIDROME || currentServer?.type == ServerType.SUBSONIC
 
@@ -190,6 +212,16 @@ fun SettingsScreen(
             }
 
             item {
+                SwitchSettingItem(
+                    title = "Up next queue",
+                    subtitle = "Play next adds songs to an Up next section after the current song, in the order they were added. Disable to insert each Play next directly after the current song",
+                    icon = Icons.Default.QueueMusic,
+                    checked = settings.upNextQueue,
+                    onCheckedChange = { viewModel.update { copy(upNextQueue = it) } },
+                )
+            }
+
+            item {
                 SliderSettingItem(
                     title = "Crossfade duration",
                     subtitle = "${settings.crossfadeDuration}s",
@@ -197,7 +229,7 @@ fun SettingsScreen(
                     value = settings.crossfadeDuration.toFloat(),
                     valueRange = 0f..10f,
                     steps = 9,
-                    onValueChange = { viewModel.update { copy(crossfadeDuration = it.toInt()) } },
+                    onValueChangeFinished = { viewModel.update { copy(crossfadeDuration = it.toInt()) } },
                 )
             }
 
@@ -209,7 +241,7 @@ fun SettingsScreen(
                     value = settings.skipForwardSeconds.toFloat(),
                     valueRange = 5f..60f,
                     steps = 10,
-                    onValueChange = { viewModel.update { copy(skipForwardSeconds = it.toInt()) } },
+                    onValueChangeFinished = { viewModel.update { copy(skipForwardSeconds = it.toInt()) } },
                 )
             }
 
@@ -221,7 +253,7 @@ fun SettingsScreen(
                     value = settings.skipBackwardSeconds.toFloat(),
                     valueRange = 5f..60f,
                     steps = 10,
-                    onValueChange = { viewModel.update { copy(skipBackwardSeconds = it.toInt()) } },
+                    onValueChangeFinished = { viewModel.update { copy(skipBackwardSeconds = it.toInt()) } },
                 )
             }
 
@@ -281,7 +313,7 @@ fun SettingsScreen(
                         value = settings.transcodeBitRate.toFloat(),
                         valueRange = 64f..320f,
                         steps = 7,
-                        onValueChange = { viewModel.update { copy(transcodeBitRate = it.toInt()) } },
+                        onValueChangeFinished = { viewModel.update { copy(transcodeBitRate = it.toInt()) } },
                     )
                 }
             }
@@ -333,16 +365,16 @@ fun SettingsScreen(
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     OutlinedTextField(
-                        value = settings.pathReplace,
-                        onValueChange = { viewModel.update { copy(pathReplace = it) } },
+                        value = pathReplace,
+                        onValueChange = { pathReplace = it },
                         label = { Text("Path replace") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = settings.pathReplaceWith,
-                        onValueChange = { viewModel.update { copy(pathReplaceWith = it) } },
+                        value = pathReplaceWith,
+                        onValueChange = { pathReplaceWith = it },
                         label = { Text("Path replace with") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -625,8 +657,9 @@ private fun SliderSettingItem(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     steps: Int,
-    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (Float) -> Unit,
 ) {
+    var localValue by remember(value) { mutableFloatStateOf(value) }
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
@@ -637,8 +670,9 @@ private fun SliderSettingItem(
             }
         }
         Slider(
-            value = value,
-            onValueChange = onValueChange,
+            value = localValue,
+            onValueChange = { localValue = it },
+            onValueChangeFinished = { onValueChangeFinished(localValue) },
             valueRange = valueRange,
             steps = steps,
             modifier = Modifier.padding(start = 40.dp),

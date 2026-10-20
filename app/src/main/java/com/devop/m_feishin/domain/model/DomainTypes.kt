@@ -145,7 +145,7 @@ data class Album(
     val isCompilation: Boolean?,
     val lastPlayedAt: String?,
     val mbzId: String?,
-    val originalYear: Int,
+    val originalYear: Int?,
     val playCount: Int?,
     val releaseDate: String?,
     val releaseType: String?,

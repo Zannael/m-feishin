@@ -1,6 +1,6 @@
 package com.devop.m_feishin.ui.screens.nowplaying
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.devop.m_feishin.domain.model.*
 import com.devop.m_feishin.player.PlaybackStatus
@@ -43,7 +44,7 @@ fun NowPlayingScreen(
     onAlbumClick: (String) -> Unit,
     onArtistClick: (String) -> Unit,
 ) {
-    val state by playerViewModel.uiState.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSongActions by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
@@ -208,7 +209,7 @@ private fun NowPlayingTab(
     onAlbumClick: (String) -> Unit,
     onArtistClick: (String) -> Unit,
 ) {
-    val state by playerViewModel.uiState.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
     val song = state.currentSong?.song ?: return
     val scope = rememberCoroutineScope()
 
@@ -221,26 +222,26 @@ private fun NowPlayingTab(
         Spacer(Modifier.height(16.dp))
 
         // Album art — responsive, with animated swipe-to-change-track feedback
-        val offsetX = remember { Animatable(0f) }
+        var offsetX by remember { mutableFloatStateOf(0f) }
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.82f)
                 .aspectRatio(1f)
                 .graphicsLayer {
-                    translationX = offsetX.value
-                    alpha = 1f - (abs(offsetX.value) / 700f).coerceIn(0f, 0.4f)
+                    translationX = offsetX
+                    alpha = 1f - (abs(offsetX) / 700f).coerceIn(0f, 0.4f)
                 }
                 .clip(RoundedCornerShape(12.dp))
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            val o = offsetX.value
+                            val o = offsetX
                             if (o < -120) playerViewModel.seekToNext()
                             else if (o > 120) playerViewModel.seekToPrevious()
-                            scope.launch { offsetX.animateTo(0f) }
+                            scope.launch { animate(offsetX, 0f) { value, _ -> offsetX = value } }
                         },
                         onHorizontalDrag = { _, delta ->
-                            scope.launch { offsetX.snapTo(offsetX.value + delta) }
+                            offsetX += delta
                         },
                     )
                 },
@@ -324,12 +325,12 @@ private fun NowPlayingTab(
 
 @Composable
 private fun ProgressBar(playerViewModel: PlayerViewModel) {
-    val state by playerViewModel.uiState.collectAsState()
+    val progress by playerViewModel.progress.collectAsStateWithLifecycle()
     var seeking by remember { mutableStateOf(false) }
     var seekValue by remember { mutableFloatStateOf(0f) }
 
-    val position = if (seeking) seekValue else (state.position / 1000f)
-    val duration = state.duration / 1000f
+    val position = if (seeking) seekValue else (progress.position / 1000f)
+    val duration = progress.duration / 1000f
 
     Column {
         Slider(
@@ -353,7 +354,7 @@ private fun ProgressBar(playerViewModel: PlayerViewModel) {
 
 @Composable
 private fun PlaybackStatusText(playerViewModel: PlayerViewModel) {
-    val state by playerViewModel.uiState.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
     val text = when {
         state.playbackStatus == PlaybackStatus.ERROR -> "Playback error — tap play to retry"
         state.playbackStatus == PlaybackStatus.LOADING -> "Connecting…"
@@ -378,7 +379,7 @@ private fun PlaybackStatusText(playerViewModel: PlayerViewModel) {
 
 @Composable
 private fun MainControls(playerViewModel: PlayerViewModel) {
-    val state by playerViewModel.uiState.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -427,8 +428,8 @@ private fun MainControls(playerViewModel: PlayerViewModel) {
 private fun SecondaryControls(
     playerViewModel: PlayerViewModel,
 ) {
-    val state by playerViewModel.uiState.collectAsState()
-    val sleepTimer by playerViewModel.sleepTimer.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
+    val sleepTimer by playerViewModel.sleepTimer.collectAsStateWithLifecycle()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -581,7 +582,7 @@ private fun SpeedDialog(speed: Float, onSpeedChange: (Float) -> Unit, onDismiss:
 
 @Composable
 private fun QueueTab(playerViewModel: PlayerViewModel) {
-    val state by playerViewModel.uiState.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
 
     if (state.queue.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -590,9 +591,19 @@ private fun QueueTab(playerViewModel: PlayerViewModel) {
         return
     }
 
+    // Up Next is a contiguous block after the current song; label it and the queue that follows.
+    val upNextIds = remember(state.upNext) { state.upNext.toHashSet() }
+    val firstUpNextIndex = remember(state.queue, upNextIds) { state.queue.indexOfFirst { it.uniqueId in upNextIds } }
+    val lastUpNextIndex = remember(state.queue, upNextIds) { state.queue.indexOfLast { it.uniqueId in upNextIds } }
+
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
         itemsIndexed(state.queue, key = { _, q -> q.uniqueId }) { index, queueSong ->
             val isPlaying = index == state.currentIndex
+            if (firstUpNextIndex != -1 && index == firstUpNextIndex) {
+                QueueSectionHeader("Up next", upNextIds.size)
+            } else if (firstUpNextIndex != -1 && index == lastUpNextIndex + 1) {
+                QueueSectionHeader("Queue", state.queue.size - index)
+            }
             ListItem(
                 headlineContent = {
                     Text(
@@ -624,8 +635,24 @@ private fun QueueTab(playerViewModel: PlayerViewModel) {
 }
 
 @Composable
+private fun QueueSectionHeader(label: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(8.dp))
+        Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun LyricsTab(playerViewModel: PlayerViewModel) {
-    val state by playerViewModel.uiState.collectAsState()
+    val state by playerViewModel.stableUiState.collectAsStateWithLifecycle()
+    val progress by playerViewModel.progress.collectAsStateWithLifecycle()
     val song = state.currentSong?.song
     var richLyrics by remember { mutableStateOf<com.devop.m_feishin.domain.model.Lyrics?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -651,12 +678,11 @@ private fun LyricsTab(playerViewModel: PlayerViewModel) {
 
         // Synchronized (rich) lyrics
         richLyrics?.synced != null && richLyrics!!.synced!!.isNotEmpty() -> {
-            val currentPositionMs = state.position
             val lines = richLyrics!!.synced!!
-            val currentLineIndex = lines.indexOfLast { (it.timestamp ?: 0L) <= currentPositionMs }
+            val currentLineIndex = lines.lastIndexAtOrBefore(progress.position)
             val lyricsListState = rememberLazyListState()
 
-            LaunchedEffect(currentLineIndex, lines.size) {
+            LaunchedEffect(song.id, lines, currentLineIndex) {
                 if (currentLineIndex >= 0 && lines.isNotEmpty()) {
                     val safeIndex = currentLineIndex.coerceIn(0, lines.lastIndex)
                     lyricsListState.animateScrollToItem(index = safeIndex)
@@ -703,4 +729,8 @@ private fun LyricsTab(playerViewModel: PlayerViewModel) {
             Text("No lyrics available", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+private fun List<LyricLine>.lastIndexAtOrBefore(positionMs: Long): Int {
+    return indexOfLast { (it.timestamp ?: 0L) <= positionMs }
 }

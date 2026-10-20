@@ -278,7 +278,6 @@ class JellyfinRepository(
             userId = userId, token = token,
             parentId = id, includeItemTypes = "Audio",
             sortBy = "IndexNumber", limit = limit, startIndex = startIndex,
-            fields = "AudioInfo,Genres,MediaSources,SortName,ParentId,Path",
         )
         return BasePaginatedResponse(
             items = response.items.map { it.toSong(serverId, serverUrl, token) },
@@ -434,7 +433,7 @@ private fun JfItem.toAlbum(serverId: String, serverUrl: String, token: String, s
             .ifEmpty { genres.map { Genre(it, it, null, null, null, null, serverId, ServerType.JELLYFIN) } },
         imageId = imageId, imageUrl = imageId?.let { "$serverUrl/Items/$it/Images/Primary?width=300&api_key=$token" },
         isCompilation = null, lastPlayedAt = userData?.lastPlayedDate,
-        mbzId = null, originalYear = productionYear ?: 0,
+        mbzId = null, originalYear = productionYear,
         playCount = userData?.playCount, releaseDate = releaseDate, releaseType = null,
         releaseYear = releaseYear, size = null, songCount = childCount ?: songCount,
         songs = songs, updatedAt = "",

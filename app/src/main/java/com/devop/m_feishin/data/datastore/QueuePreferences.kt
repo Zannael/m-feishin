@@ -19,6 +19,7 @@ data class PersistedQueue(
     val songs: List<QueueSong> = emptyList(),
     val currentIndex: Int = 0,
     val positionMs: Long = 0L,
+    val upNext: List<String> = emptyList(),
 )
 
 @Singleton
@@ -32,6 +33,7 @@ class QueuePreferences @Inject constructor(
         val QUEUE_JSON = stringPreferencesKey("queue_json")
         val CURRENT_INDEX = intPreferencesKey("current_index")
         val POSITION_MS = longPreferencesKey("position_ms")
+        val UP_NEXT_JSON = stringPreferencesKey("up_next_json")
     }
 
     val state: Flow<PersistedQueue> = dataStore.data.map { prefs ->
@@ -44,12 +46,22 @@ class QueuePreferences @Inject constructor(
             songs = songs,
             currentIndex = prefs[Keys.CURRENT_INDEX] ?: 0,
             positionMs = prefs[Keys.POSITION_MS] ?: 0L,
+            upNext = prefs[Keys.UP_NEXT_JSON]?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }
+                ?: emptyList(),
         )
     }
 
-    suspend fun save(queue: List<QueueSong>, currentIndex: Int, positionMs: Long) {
+    suspend fun saveQueueContent(queue: List<QueueSong>, currentIndex: Int, upNext: List<String>) {
         dataStore.edit { prefs ->
             prefs[Keys.QUEUE_JSON] = if (queue.isEmpty()) "" else json.encodeToString(queue)
+            prefs[Keys.CURRENT_INDEX] = currentIndex
+            prefs[Keys.UP_NEXT_JSON] = if (upNext.isEmpty()) "" else json.encodeToString(upNext)
+        }
+    }
+
+    suspend fun savePlaybackPosition(currentIndex: Int, positionMs: Long) {
+        dataStore.edit { prefs ->
             prefs[Keys.CURRENT_INDEX] = currentIndex
             prefs[Keys.POSITION_MS] = positionMs
         }
@@ -58,6 +70,7 @@ class QueuePreferences @Inject constructor(
     suspend fun clear() {
         dataStore.edit { prefs ->
             prefs[Keys.QUEUE_JSON] = ""
+            prefs[Keys.UP_NEXT_JSON] = ""
             prefs[Keys.CURRENT_INDEX] = 0
             prefs[Keys.POSITION_MS] = 0L
         }

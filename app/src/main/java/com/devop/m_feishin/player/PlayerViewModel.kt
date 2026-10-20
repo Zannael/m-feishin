@@ -17,6 +17,8 @@ data class PlayerUiState(
     val currentSong: QueueSong? = null,
     val queue: List<QueueSong> = emptyList(),
     val currentIndex: Int = 0,
+    /** uniqueIds in the Up Next block, in play order. */
+    val upNext: List<String> = emptyList(),
     val isPlaying: Boolean = false,
     val playbackStatus: PlaybackStatus = PlaybackStatus.IDLE,
     val playbackError: String? = null,
@@ -33,6 +35,11 @@ data class PlayerUiState(
         get() = playbackStatus == PlaybackStatus.LOADING || playbackStatus == PlaybackStatus.BUFFERING
 }
 
+data class PlayerProgress(
+    val position: Long = 0L,
+    val duration: Long = 0L,
+)
+
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     val playerController: PlayerController,
@@ -47,18 +54,17 @@ class PlayerViewModel @Inject constructor(
     private var sleepTimerJob: Job? = null
 
 
-    val uiState: StateFlow<PlayerUiState> = combine(
+    private val playbackUiState: StateFlow<PlayerUiState> = combine(
         playerController.currentSong,
         playerController.queue,
         playerController.currentIndex,
         playerController.isPlaying,
         playerController.repeatMode,
         playerController.shuffleMode,
-        playerController.currentPosition,
-        playerController.duration,
         playerController.audioSessionId,
         playerController.playbackStatus,
         playerController.playbackError,
+        playerController.upNext,
     ) { values ->
         val currentSong = values[0] as QueueSong?
         @Suppress("UNCHECKED_CAST")
@@ -67,24 +73,38 @@ class PlayerViewModel @Inject constructor(
         val isPlaying = values[3] as Boolean
         val repeatMode = values[4] as RepeatMode
         val shuffleMode = values[5] as ShuffleMode
-        val position = values[6] as Long
-        val duration = values[7] as Long
-        val audioSessionId = values[8] as Int
-        val playbackStatus = values[9] as PlaybackStatus
-        val playbackError = values[10] as String?
+        val audioSessionId = values[6] as Int
+        val playbackStatus = values[7] as PlaybackStatus
+        val playbackError = values[8] as String?
+        @Suppress("UNCHECKED_CAST")
+        val upNext = values[9] as List<String>
         PlayerUiState(
             currentSong = currentSong,
             queue = queue,
             currentIndex = currentIndex,
+            upNext = upNext,
             isPlaying = isPlaying,
             playbackStatus = playbackStatus,
             playbackError = playbackError,
             repeatMode = repeatMode,
             shuffleMode = shuffleMode,
-            position = position,
-            duration = duration,
             audioSessionId = audioSessionId,
         )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerUiState())
+
+    /** State that excludes the high-frequency playback clock for broad UI collectors. */
+    val stableUiState: StateFlow<PlayerUiState> = playbackUiState
+
+    /** High-frequency playback clock for UI that renders elapsed time or synced lyrics. */
+    val progress: StateFlow<PlayerProgress> = combine(
+        playerController.currentPosition,
+        playerController.duration,
+        ::PlayerProgress,
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerProgress())
+
+    /** @deprecated Prefer [stableUiState] and [progress] to avoid broad progress recompositions. */
+    val uiState: StateFlow<PlayerUiState> = combine(playbackUiState, progress) { state, progress ->
+        state.copy(position = progress.position, duration = progress.duration)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerUiState())
 
     fun playNow(songs: List<Song>, startIndex: Int = 0) {
@@ -102,6 +122,8 @@ class PlayerViewModel @Inject constructor(
         if (playerController.player.isPlaying) playerController.pause()
         else playerController.play()
     }
+
+    fun retryCurrentItem() = playerController.retryCurrentItem()
 
     fun seekToNext() = playerController.seekToNext()
     fun seekToPrevious() = playerController.seekToPrevious()

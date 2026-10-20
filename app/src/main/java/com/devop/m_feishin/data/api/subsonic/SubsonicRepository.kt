@@ -2,6 +2,11 @@ package com.devop.m_feishin.data.api.subsonic
 
 import com.devop.m_feishin.domain.model.*
 import com.devop.m_feishin.domain.repository.MusicRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
 
 open class SubsonicRepository(
@@ -169,6 +174,38 @@ open class SubsonicRepository(
 
     override suspend fun getSongList(query: SongListQuery): BasePaginatedResponse<List<Song>> {
         val (u, t, s) = authParams()
+        // Songs by artist: Subsonic has no song-by-artist endpoint, so gather the artist's
+        // albums (getArtist) and concatenate each album's songs (getAlbum, fetched in parallel).
+        val songArtistId = query.albumArtistIds?.firstOrNull() ?: query.artistIds?.firstOrNull()
+        if (!songArtistId.isNullOrBlank()) {
+            val artistResponse = api.getArtist(u, t, s, songArtistId).response
+            if (artistResponse.status != "ok") throw Exception(artistResponse.error?.message ?: "API error")
+            val albumIds = artistResponse.artist?.album?.map { it.id } ?: emptyList()
+            val all = coroutineScope {
+                val albumIterator = albumIds.iterator()
+                val iteratorMutex = Mutex()
+                var nextAlbumIndex = 0
+                suspend fun nextAlbum(): Pair<Int, String>? = iteratorMutex.withLock {
+                    if (albumIterator.hasNext()) nextAlbumIndex++ to albumIterator.next() else null
+                }
+                List(minOf(4, albumIds.size)) {
+                    async {
+                        buildList {
+                            while (true) {
+                                val (albumIndex, albumId) = nextAlbum() ?: break
+                                val albumResponse = api.getAlbum(u, t, s, albumId).response
+                                if (albumResponse.status == "ok") {
+                                    add(albumIndex to albumResponse.album?.toDomain(serverId, ::coverUrl)?.songs.orEmpty())
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll().flatten().sortedBy { it.first }.flatMap { it.second }
+            }
+            val sorted = sortSongs(all, query.sortBy, query.sortOrder)
+            val page = sorted.drop(query.startIndex).take(query.limit)
+            return BasePaginatedResponse(page, query.startIndex, sorted.size)
+        }
         // Favorites: use getStarred2 (Subsonic doesn't accept favorite filter on song list)
         if (query.favorite == true) {
             val response = api.getStarred2(u, t, s, musicFolderId = query.musicFolderId).response
@@ -193,7 +230,8 @@ open class SubsonicRepository(
         // Search term: use search3
         if (!query.searchTerm.isNullOrBlank()) {
             val response = api.search3(u, t, s, query = query.searchTerm, songCount = query.limit,
-                albumCount = 0, artistCount = 0, musicFolderId = query.musicFolderId).response
+                songOffset = query.startIndex, albumCount = 0, artistCount = 0,
+                musicFolderId = query.musicFolderId).response
             if (response.status != "ok") throw Exception(response.error?.message ?: "API error")
             val songs = response.searchResult3?.song?.map { it.toDomain(serverId, ::coverUrl) } ?: emptyList()
             val sorted = sortSongs(songs, query.sortBy, query.sortOrder)
@@ -201,7 +239,8 @@ open class SubsonicRepository(
         }
         // Fallback: search3 with empty term (returns sample of songs, server-defined order)
         val response = api.search3(u, t, s, query = "", songCount = query.limit,
-            albumCount = 0, artistCount = 0, musicFolderId = query.musicFolderId).response
+            songOffset = query.startIndex, albumCount = 0, artistCount = 0,
+            musicFolderId = query.musicFolderId).response
         if (response.status != "ok") throw Exception(response.error?.message ?: "API error")
         val songs = response.searchResult3?.song?.map { it.toDomain(serverId, ::coverUrl) } ?: emptyList()
         val sorted = sortSongs(songs, query.sortBy, query.sortOrder)
@@ -534,7 +573,7 @@ private fun SsAlbumEntry.toDomain(serverId: String, coverUrl: (String?) -> Strin
     genres = genres?.map { Genre(it.name, it.name, null, null, null, null, serverId, ServerType.SUBSONIC) }
         ?: if (genre != null) listOf(Genre(genre ?: "", genre ?: "", null, null, null, null, serverId, ServerType.SUBSONIC)) else emptyList(),
     imageId = coverArt, imageUrl = coverUrl(coverArt), isCompilation = isCompilation, lastPlayedAt = null,
-    mbzId = musicBrainzId, originalYear = year ?: 0,
+    mbzId = musicBrainzId, originalYear = year,
     playCount = playCount?.toInt(), releaseDate = releaseDate?.toIso(), releaseType = releaseTypes?.firstOrNull(),
     releaseYear = year, size = null, songCount = songCount, songs = null,
     updatedAt = "", userFavorite = !starred.isNullOrEmpty(), userRating = userRating, version = null,
@@ -552,7 +591,7 @@ private fun SsAlbum.toDomain(serverId: String, coverUrl: (String?) -> String?): 
     genres = genres?.map { Genre(it.name, it.name, null, null, null, null, serverId, ServerType.SUBSONIC) }
         ?: if (genre != null) listOf(Genre(genre ?: "", genre ?: "", null, null, null, null, serverId, ServerType.SUBSONIC)) else emptyList(),
     imageId = coverArt, imageUrl = coverUrl(coverArt), isCompilation = isCompilation, lastPlayedAt = null,
-    mbzId = musicBrainzId, originalYear = year ?: 0,
+    mbzId = musicBrainzId, originalYear = year,
     playCount = playCount?.toInt(), releaseDate = releaseDate?.toIso(), releaseType = null,
     releaseYear = year, size = null, songCount = songCount,
     songs = song.map { it.toDomain(serverId, coverUrl) },

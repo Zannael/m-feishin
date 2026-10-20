@@ -286,6 +286,15 @@ All dispatched via ApiController → per-server Repository. No separate Reposito
 
 ---
 
+## Upstream sync — Feishin post-v1.17.0 (2026-10)
+- [x] Up Next queue (upstream #2505): "Play next" appends to an Up Next block after the current song, in the order added; songs leave it when they start playing; playing a song past the block moves the block after it; carries over on Play now; stays next in shuffle (custom ExoPlayer `ShuffleOrder`). Ordering rules ported as pure fns in `player/UpNext.kt` (tested). Toggle: Settings → "Up next queue" (default on). Persisted via `QueuePreferences.upNext`. Queue tab labels "Up next" / "Queue" sections.
+- [x] `Album.originalYear` nullable (upstream #2509)
+- [x] Already matched: LRC timestamps without fractional seconds (#2546), new playlists private by default (#2540)
+- [ ] Audiobook support (upstream #2462): Jellyfin `AudioBook` item types + `books` collections behind a per-server `enableAudiobooks` flag, `Song.resumePositionMs` from `UserData.PlaybackPositionTicks`, seek-on-start, 10s progress reports. **Blocked on scrobbling/playback reporting, which the port doesn't have yet.**
+- n/a: desktop-only table/drag-drop/fullscreen/visualizer/Spotify-link/sidebar fixes
+
+---
+
 ## Audio Streaming & Playback UX (2026-06)
 - [x] Explicit playback states (`PlaybackStatus`: idle/loading/buffering/playing/paused/error) surfaced via `PlayerController.playbackStatus` + `playbackError`, exposed through `PlayerUiState.isBuffering`
 - [x] Buffering UI: spinner over Now Playing play/pause FAB and in mini player; status text ("Connecting…/Buffering…/Playback error")

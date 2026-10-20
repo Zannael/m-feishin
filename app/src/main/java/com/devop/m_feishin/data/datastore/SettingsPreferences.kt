@@ -27,6 +27,8 @@ data class AppSettings(
     val volume: Float = 1.0f,
     val repeatMode: RepeatMode = RepeatMode.NONE,
     val shuffleMode: ShuffleMode = ShuffleMode.NONE,
+    // "Play next" adds to an Up Next block that plays in the order songs were added
+    val upNextQueue: Boolean = true,
     // Audio quality
     val transcodeEnabled: Boolean = false,
     val transcodeFormat: String = "mp3",
@@ -63,6 +65,7 @@ class SettingsPreferences @Inject constructor(
         val VOLUME = floatPreferencesKey("volume")
         val REPEAT_MODE = stringPreferencesKey("repeat_mode")
         val SHUFFLE_MODE = stringPreferencesKey("shuffle_mode")
+        val UP_NEXT_QUEUE = booleanPreferencesKey("up_next_queue")
         val TRANSCODE_ENABLED = booleanPreferencesKey("transcode_enabled")
         val TRANSCODE_FORMAT = stringPreferencesKey("transcode_format")
         val TRANSCODE_BITRATE = intPreferencesKey("transcode_bitrate")
@@ -89,6 +92,7 @@ class SettingsPreferences @Inject constructor(
             volume = prefs[Keys.VOLUME] ?: 1.0f,
             repeatMode = runCatching { RepeatMode.valueOf(prefs[Keys.REPEAT_MODE] ?: "NONE") }.getOrElse { RepeatMode.NONE },
             shuffleMode = runCatching { ShuffleMode.valueOf(prefs[Keys.SHUFFLE_MODE] ?: "NONE") }.getOrElse { ShuffleMode.NONE },
+            upNextQueue = prefs[Keys.UP_NEXT_QUEUE] ?: true,
             transcodeEnabled = prefs[Keys.TRANSCODE_ENABLED] ?: false,
             transcodeFormat = prefs[Keys.TRANSCODE_FORMAT] ?: "mp3",
             transcodeBitRate = prefs[Keys.TRANSCODE_BITRATE] ?: 320,
@@ -117,6 +121,7 @@ class SettingsPreferences @Inject constructor(
                 volume = prefs[Keys.VOLUME] ?: 1.0f,
                 repeatMode = runCatching { RepeatMode.valueOf(prefs[Keys.REPEAT_MODE] ?: "NONE") }.getOrElse { RepeatMode.NONE },
                 shuffleMode = runCatching { ShuffleMode.valueOf(prefs[Keys.SHUFFLE_MODE] ?: "NONE") }.getOrElse { ShuffleMode.NONE },
+            upNextQueue = prefs[Keys.UP_NEXT_QUEUE] ?: true,
                 transcodeEnabled = prefs[Keys.TRANSCODE_ENABLED] ?: false,
                 transcodeFormat = prefs[Keys.TRANSCODE_FORMAT] ?: "mp3",
                 transcodeBitRate = prefs[Keys.TRANSCODE_BITRATE] ?: 320,
@@ -141,6 +146,7 @@ class SettingsPreferences @Inject constructor(
             prefs[Keys.VOLUME] = updated.volume
             prefs[Keys.REPEAT_MODE] = updated.repeatMode.name
             prefs[Keys.SHUFFLE_MODE] = updated.shuffleMode.name
+            prefs[Keys.UP_NEXT_QUEUE] = updated.upNextQueue
             prefs[Keys.TRANSCODE_ENABLED] = updated.transcodeEnabled
             prefs[Keys.TRANSCODE_FORMAT] = updated.transcodeFormat
             prefs[Keys.TRANSCODE_BITRATE] = updated.transcodeBitRate

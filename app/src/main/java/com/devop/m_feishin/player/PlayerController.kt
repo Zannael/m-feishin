@@ -8,6 +8,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.devop.m_feishin.data.api.controller.ApiController
 import com.devop.m_feishin.data.connectivity.BatteryObserver
@@ -24,11 +25,29 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.BufferOverflow
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "M-PlayerController"
+private const val MAX_QUEUE_SIZE = 1_000
+
+private sealed interface QueueContentPersistenceRequest {
+    data class Save(
+        val queue: List<QueueSong>,
+        val currentIndex: Int,
+        val positionMs: Long,
+        val upNext: List<String>,
+    ) : QueueContentPersistenceRequest
+
+    data object Clear : QueueContentPersistenceRequest
+}
+
+private data class PlaybackPositionPersistenceRequest(
+    val currentIndex: Int,
+    val positionMs: Long,
+)
 
 @UnstableApi
 @Singleton
@@ -45,8 +64,7 @@ class PlayerController @Inject constructor(
 
     // Buffer targets are deliberately generous so playback rides out short network
     // stalls without rebuffering. The 120s max is an upper bound; AdaptiveLoadControl
-    // caps the *effective* target lower on cellular/low-battery and raises it after
-    // rebuffers. The 60s back-buffer keeps small backward seeks instant.
+    // caps the effective target lower on cellular/low-battery and raises it after rebuffers.
     private val loadControl = AdaptiveLoadControl(
         DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -103,6 +121,23 @@ class PlayerController @Inject constructor(
     private val _audioSessionId = MutableStateFlow(0)
     val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
 
+    // Up Next (Feishin's queue.priority): uniqueIds added with "Play next", kept as a contiguous
+    // block directly after the current song in the order they were added.
+    private val _upNext = MutableStateFlow<List<String>>(emptyList())
+    val upNext: StateFlow<List<String>> = _upNext.asStateFlow()
+    @Volatile private var upNextQueueEnabled = true
+
+    // Keep at most one pending write of each kind. Queue JSON is expensive to encode, so
+    // rapid edits replace an outdated snapshot instead of queuing more serialization work.
+    private val queueContentPersistenceRequests = MutableSharedFlow<QueueContentPersistenceRequest>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val playbackPositionPersistenceRequests = MutableSharedFlow<PlaybackPositionPersistenceRequest>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
     // Crossfade: a position-derived volume envelope (fade-in at track start, fade-out at end).
     // targetVolume is the user's chosen level; the ticker scales player.volume toward it.
     @Volatile private var targetVolume = 1f
@@ -119,7 +154,28 @@ class PlayerController @Inject constructor(
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
-        // Position/duration ticker (250ms); persist position every ~5s while playing
+        scope.launch {
+            queueContentPersistenceRequests.collect { request ->
+                runCatching {
+                    when (request) {
+                        is QueueContentPersistenceRequest.Save -> {
+                            queuePreferences.saveQueueContent(request.queue, request.currentIndex, request.upNext)
+                            queuePreferences.savePlaybackPosition(request.currentIndex, request.positionMs)
+                        }
+                        QueueContentPersistenceRequest.Clear -> queuePreferences.clear()
+                    }
+                }.onFailure { Log.w(TAG, "queue content persist failed", it) }
+            }
+        }
+        scope.launch {
+            playbackPositionPersistenceRequests.collect { request ->
+                runCatching {
+                    queuePreferences.savePlaybackPosition(request.currentIndex, request.positionMs)
+                }.onFailure { Log.w(TAG, "playback position persist failed", it) }
+            }
+        }
+
+        // Keep playback progress smooth, but poll less frequently while paused or idle.
         var lastPersistedPositionTick = 0
         scope.launch {
             while (true) {
@@ -130,10 +186,17 @@ class PlayerController @Inject constructor(
                     lastPersistedPositionTick++
                     if (lastPersistedPositionTick >= 20) {
                         lastPersistedPositionTick = 0
-                        persistQueueState()
+                        persistPlaybackPosition()
                     }
                 }
-                delay(250)
+                delay(
+                    when {
+                        player.isPlaying -> 250L
+                        player.playbackState == Player.STATE_BUFFERING -> 500L
+                        player.playbackState == Player.STATE_IDLE -> 5_000L
+                        else -> 1_000L
+                    }
+                )
             }
         }
 
@@ -141,7 +204,7 @@ class PlayerController @Inject constructor(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
                 updatePlaybackStatus()
-                if (!isPlaying) scope.launch { persistQueueState() }
+                if (!isPlaying) persistPlaybackPosition()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -153,15 +216,24 @@ class PlayerController @Inject constructor(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                Log.e(TAG, "playback error", error)
+                val index = player.currentMediaItemIndex
+                val songId = _queue.value.getOrNull(index)?.song?.id
+                Log.e(
+                    TAG,
+                    "playback error code=${error.errorCode} name=${error.errorCodeName} " +
+                        "causes=${causeTypes(error)} songId=$songId index=$index " +
+                        "positionMs=${player.currentPosition}",
+                )
                 _playbackError.value = error.errorCodeName
                 _playbackStatus.value = PlaybackStatus.ERROR
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Songs leave Up Next when they start playing; playing a song past the block
+                // moves the block after it.
+                val reordered = syncUpNext()
                 _currentIndex.value = player.currentMediaItemIndex
-                _playbackError.value = null
-                scope.launch { persistQueueState() }
+                if (reordered) persistQueueContent() else persistPlaybackPosition()
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
@@ -190,6 +262,11 @@ class PlayerController @Inject constructor(
                 transcodeEnabled = settings.transcodeEnabled
                 transcodeFormat = settings.transcodeFormat
                 transcodeBitRate = settings.transcodeBitRate
+                upNextQueueEnabled = settings.upNextQueue
+                if (!upNextQueueEnabled && _upNext.value.isNotEmpty()) {
+                    _upNext.value = emptyList()
+                    persistQueueContent()
+                }
             }
         }
 
@@ -202,9 +279,8 @@ class PlayerController @Inject constructor(
                     if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0 &&
                         _playbackStatus.value == PlaybackStatus.ERROR
                     ) {
-                        Log.d(TAG, "network restored — retrying playback")
-                        _playbackError.value = null
-                        player.prepare()
+                        Log.d(TAG, "network restored; retrying current item")
+                        retryCurrentItem()
                     }
                 }
         }
@@ -234,10 +310,12 @@ class PlayerController @Inject constructor(
             Log.d(TAG, "restoring queue: ${persisted.songs.size} songs, index=${persisted.currentIndex}, pos=${persisted.positionMs}ms")
             _queue.value = persisted.songs
             _currentIndex.value = persisted.currentIndex.coerceIn(0, persisted.songs.lastIndex)
+            _upNext.value = persisted.upNext
             try {
                 val repo = apiController.getRepository()
                 val mediaItems = persisted.songs.map { buildMediaItem(it, streamUrlFor(repo, it.song)) }
                 player.setMediaItems(mediaItems, persisted.currentIndex.coerceIn(0, persisted.songs.lastIndex), persisted.positionMs)
+                syncUpNext()
                 player.prepare()
             } catch (e: Exception) {
                 Log.e(TAG, "queue restore failed", e)
@@ -316,17 +394,64 @@ class PlayerController @Inject constructor(
         return target.coerceAtLeast(AdaptiveLoadControl.MIN_TARGET_US)
     }
 
-    private suspend fun persistQueueState() {
+    private fun persistQueueContent() {
         val q = _queue.value
-        if (q.isEmpty()) return
-        runCatching {
-            queuePreferences.save(q, player.currentMediaItemIndex, player.currentPosition)
-        }.onFailure { Log.w(TAG, "queue persist failed", it) }
+        queueContentPersistenceRequests.tryEmit(
+            QueueContentPersistenceRequest.Save(
+                queue = q,
+                currentIndex = _currentIndex.value.coerceIn(0, (q.size - 1).coerceAtLeast(0)),
+                positionMs = player.currentPosition,
+                upNext = _upNext.value,
+            ),
+        )
+    }
+
+    private fun persistPlaybackPosition() {
+        if (_queue.value.isEmpty()) return
+        playbackPositionPersistenceRequests.tryEmit(
+            PlaybackPositionPersistenceRequest(
+                currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+                positionMs = player.currentPosition,
+            ),
+        )
     }
 
     // ─── Playback controls ────────────────────────────────────────────────────
 
-    fun play() = player.play()
+    fun play() {
+        if (player.playerError != null || _playbackStatus.value == PlaybackStatus.ERROR) {
+            retryCurrentItem()
+        } else {
+            player.play()
+        }
+    }
+
+    fun retryCurrentItem() {
+        if (player.playerError == null && player.playbackState != Player.STATE_IDLE) return
+        val index = player.currentMediaItemIndex
+        val queueSong = _queue.value.getOrNull(index) ?: return
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+
+        scope.launch {
+            runCatching {
+                val repo = apiController.getRepository()
+                val mediaItem = buildMediaItem(queueSong, streamUrlFor(repo, queueSong.song))
+                player.replaceMediaItem(index, mediaItem)
+                player.seekTo(index, positionMs)
+                player.prepare()
+                player.play()
+            }.onSuccess {
+                _playbackError.value = null
+            }.onFailure {
+                Log.w(
+                    TAG,
+                    "retry failed songId=${queueSong.song.id} index=$index positionMs=$positionMs " +
+                        "cause=${it.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
     fun pause() = player.pause()
     fun stop() = player.stop()
 
@@ -378,54 +503,86 @@ class PlayerController @Inject constructor(
     }
 
     private fun applyShuffleMode(mode: ShuffleMode) {
-        player.shuffleModeEnabled = mode == ShuffleMode.TRACK
+        val enabled = mode == ShuffleMode.TRACK
+        if (player.shuffleModeEnabled == enabled) return
+        player.shuffleModeEnabled = enabled
+        // Up Next stays next when the queue is shuffled
+        if (syncUpNext()) persistQueueContent()
     }
 
     // ─── Queue management ──────────────────────────────────────────────────────
 
     fun setQueue(songs: List<Song>, startIndex: Int = 0) {
         scope.launch {
-            val queueSongs = songs.map { QueueSong(it, UUID.randomUUID().toString()) }
-            _queue.value = queueSongs
-            _currentIndex.value = startIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+            val requestedIndex = startIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+            // Keep the selected item in a bounded queue instead of silently playing a
+            // different track when callers provide a collection larger than the cap.
+            val firstQueueIndex = (requestedIndex - MAX_QUEUE_SIZE / 2)
+                .coerceIn(0, (songs.size - MAX_QUEUE_SIZE).coerceAtLeast(0))
+            val newSongs = songs.drop(firstQueueIndex).take(MAX_QUEUE_SIZE)
+                .map { QueueSong(it, UUID.randomUUID().toString()) }
+            val selectedIndex = (requestedIndex - firstQueueIndex)
+                .coerceIn(0, (newSongs.size - 1).coerceAtLeast(0))
 
             val repo = apiController.getRepository()
+            // Up Next carries over to the new queue
+            val carried = upNextSongs().take(MAX_QUEUE_SIZE - newSongs.size)
+            val queueSongs = newSongs + carried
             val mediaItems = queueSongs.map { buildMediaItem(it, streamUrlFor(repo, it.song)) }
+            _queue.value = queueSongs
+            _currentIndex.value = selectedIndex
+            _upNext.value = carried.map { it.uniqueId }
             player.clearMediaItems()
-            player.setMediaItems(mediaItems, startIndex, C.TIME_UNSET)
+            player.setMediaItems(mediaItems, selectedIndex, C.TIME_UNSET)
+            syncUpNext()
             player.prepare()
             player.play()
-            persistQueueState()
+            persistQueueContent()
         }
     }
 
     fun addToQueueNext(songs: List<Song>) {
         scope.launch {
-            val newItems = songs.map { QueueSong(it, UUID.randomUUID().toString()) }
-            val insertAt = _currentIndex.value + 1
-            val updated = _queue.value.toMutableList().also { list ->
-                list.addAll(insertAt.coerceAtMost(list.size), newItems)
-            }
-            _queue.value = updated
+            val capacity = MAX_QUEUE_SIZE - _queue.value.size
+            if (capacity <= 0) return@launch
+            val newItems = songs.take(capacity).map { QueueSong(it, UUID.randomUUID().toString()) }
+            if (newItems.isEmpty()) return@launch
             val repo = apiController.getRepository()
-            newItems.forEachIndexed { i, qs ->
-                val mediaItem = buildMediaItem(qs, streamUrlFor(repo, qs.song))
-                player.addMediaItem(insertAt + i, mediaItem)
+            val mediaItems = newItems.map { buildMediaItem(it, streamUrlFor(repo, it.song)) }
+
+            // Resolve the insert position after suspending so it reflects the live queue.
+            val queue = _queue.value
+            val useUpNext = upNextQueueEnabled && queue.isNotEmpty()
+            val lastUpNextIndex = if (useUpNext) {
+                _upNext.value.lastOrNull()?.let { id -> queue.indexOfFirst { it.uniqueId == id } } ?: -1
+            } else -1
+            // With Up Next, append after the block so songs play in the order they were added.
+            val insertAt = (if (lastUpNextIndex != -1) lastUpNextIndex + 1 else player.currentMediaItemIndex + 1)
+                .coerceIn(0, queue.size)
+            _queue.value = queue.toMutableList().also { it.addAll(insertAt, newItems) }
+            player.addMediaItems(insertAt, mediaItems)
+            _currentIndex.value = player.currentMediaItemIndex
+            if (useUpNext) {
+                _upNext.value = _upNext.value + newItems.map { it.uniqueId }
+                syncUpNext()
             }
-            persistQueueState()
+            persistQueueContent()
         }
     }
 
     fun addToQueueLast(songs: List<Song>) {
         scope.launch {
-            val newItems = songs.map { QueueSong(it, UUID.randomUUID().toString()) }
+            val capacity = MAX_QUEUE_SIZE - _queue.value.size
+            if (capacity <= 0) return@launch
+            val newItems = songs.take(capacity).map { QueueSong(it, UUID.randomUUID().toString()) }
+            if (newItems.isEmpty()) return@launch
             val updated = _queue.value + newItems
             _queue.value = updated
             val repo = apiController.getRepository()
             newItems.forEach { qs ->
                 player.addMediaItem(buildMediaItem(qs, streamUrlFor(repo, qs.song)))
             }
-            persistQueueState()
+            persistQueueContent()
         }
     }
 
@@ -434,15 +591,18 @@ class PlayerController @Inject constructor(
         val updated = _queue.value.toMutableList().also { it.removeAt(index) }
         _queue.value = updated
         player.removeMediaItem(index)
-        scope.launch { persistQueueState() }
+        _currentIndex.value = player.currentMediaItemIndex
+        syncUpNext()
+        persistQueueContent()
     }
 
     fun clearQueue() {
         _queue.value = emptyList()
         _currentIndex.value = 0
+        _upNext.value = emptyList()
         player.clearMediaItems()
         player.stop()
-        scope.launch { runCatching { queuePreferences.clear() } }
+        queueContentPersistenceRequests.tryEmit(QueueContentPersistenceRequest.Clear)
     }
 
     fun moveQueueItem(from: Int, to: Int) {
@@ -452,7 +612,94 @@ class PlayerController @Inject constructor(
         list.add(to, item)
         _queue.value = list
         player.moveMediaItem(from, to)
-        scope.launch { persistQueueState() }
+        _currentIndex.value = player.currentMediaItemIndex
+        if (_upNext.value.isNotEmpty()) {
+            // A song moved out of the block leaves Up Next; one dropped inside it joins.
+            _upNext.value = regroupUpNext(
+                ids = list.map { it.uniqueId },
+                currentId = list.getOrNull(player.currentMediaItemIndex)?.uniqueId,
+                upNext = _upNext.value,
+                moved = setOf(item.uniqueId),
+            )
+            syncUpNext()
+        }
+        persistQueueContent()
+    }
+
+    // ─── Up Next ──────────────────────────────────────────────────────────────
+
+    private fun upNextSongs(): List<QueueSong> {
+        if (!upNextQueueEnabled) return emptyList()
+        val byId = _queue.value.associateBy { it.uniqueId }
+        return _upNext.value.mapNotNull { byId[it] }
+    }
+
+    /**
+     * Port of Feishin's syncUpNext: keeps the Up Next songs a contiguous block after the current
+     * song, in both the queue order and ExoPlayer's shuffle order. Songs that are playing or were
+     * removed leave Up Next. Returns true when the queue order changed.
+     */
+    private fun syncUpNext(): Boolean {
+        if (_upNext.value.isEmpty()) return false
+        if (!upNextQueueEnabled) {
+            _upNext.value = emptyList()
+            return false
+        }
+
+        val queue = _queue.value
+        val currentId = queue.getOrNull(player.currentMediaItemIndex)?.uniqueId
+        val inQueue = queue.mapTo(HashSet()) { it.uniqueId }
+        val upNext = _upNext.value.filter { it != currentId && it in inQueue }
+        if (upNext != _upNext.value) _upNext.value = upNext
+        if (upNext.isEmpty()) return false
+
+        // Capture the shuffled play order by id before reordering: moving items keeps the
+        // shuffle order's indexes, not the songs they pointed at.
+        val playOrder = if (player.shuffleModeEnabled) {
+            shuffledPlayOrder().takeIf { it.size == queue.size }?.map { queue[it].uniqueId }
+        } else null
+
+        val ids = queue.map { it.uniqueId }
+        val newIds = settleUpNext(ids, currentId, upNext)
+        val reordered = newIds != ids
+        if (reordered) applyQueueOrder(newIds)
+
+        if (playOrder != null) {
+            val newPlayOrder = settleUpNext(playOrder, currentId, upNext)
+            if (reordered || newPlayOrder != playOrder) {
+                val position = newIds.withIndex().associate { (i, id) -> id to i }
+                val shuffled = newPlayOrder.map { position.getValue(it) }.toIntArray()
+                player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(shuffled, System.nanoTime()))
+            }
+        }
+        return reordered
+    }
+
+    /** Window indexes in ExoPlayer's shuffled play order. */
+    private fun shuffledPlayOrder(): List<Int> {
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty) return emptyList()
+        val order = ArrayList<Int>(timeline.windowCount)
+        var i = timeline.getFirstWindowIndex(/* shuffleModeEnabled = */ true)
+        while (i != C.INDEX_UNSET) {
+            order += i
+            i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, /* shuffleModeEnabled = */ true)
+        }
+        return order
+    }
+
+    /** Reorders the queue and the player's playlist to [target] (same ids) without rebuilding it. */
+    private fun applyQueueOrder(target: List<String>) {
+        val working = _queue.value.toMutableList()
+        target.forEachIndexed { i, id ->
+            val j = working.indexOfFirst { it.uniqueId == id }
+            if (j != i && j != -1) {
+                working.add(i, working.removeAt(j))
+                player.moveMediaItem(j, i)
+            }
+        }
+        _queue.value = working
+        _currentIndex.value = player.currentMediaItemIndex
     }
 
     fun playAt(index: Int) {
@@ -489,6 +736,16 @@ class PlayerController @Inject constructor(
             .setUri(streamUrl)
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    private fun causeTypes(error: Throwable): String {
+        val types = mutableListOf<String>()
+        var cause: Throwable? = error
+        while (cause != null && types.size < 5) {
+            types += cause.javaClass.simpleName
+            cause = cause.cause
+        }
+        return types.joinToString(">").ifEmpty { "none" }
     }
 
     suspend fun resolveStreamUrl(songId: String): String {
