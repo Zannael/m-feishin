@@ -142,7 +142,7 @@ fun TracksScreen(
     viewModel: TracksViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.stableUiState.collectAsStateWithLifecycle()
     var contextSong by remember { mutableStateOf<Song?>(null) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showGenreMenu by remember { mutableStateOf(false) }

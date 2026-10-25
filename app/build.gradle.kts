@@ -16,8 +16,8 @@ android {
         applicationId = "com.devop.m_feishin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1-diag"
+        versionCode = 3
+        versionName = "1.2-diag"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

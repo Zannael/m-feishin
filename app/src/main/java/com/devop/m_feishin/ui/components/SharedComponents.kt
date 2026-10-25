@@ -154,6 +154,8 @@ fun SongRow(
 fun AlbumCard(
     album: Album,
     onClick: () -> Unit,
+    /** Second line under the title; defaults to the album artist. */
+    subtitle: String = album.albumArtistName,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -177,7 +179,7 @@ fun AlbumCard(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = album.albumArtistName,
+            text = subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis,

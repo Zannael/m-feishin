@@ -98,6 +98,16 @@ class AlbumViewModel @Inject constructor(
         loadAlbums()
     }
 
+    // Load once per back-stack entry so returning to the screen keeps its content and scroll;
+    // refresh / retry call the load function directly.
+    private var loadedAlbumId: String? = null
+
+    fun ensureAlbumDetail(id: String) {
+        if (id == loadedAlbumId && _detailState.value.error == null) return
+        loadedAlbumId = id
+        loadAlbumDetail(id)
+    }
+
     fun loadAlbumDetail(id: String) {
         _detailState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {

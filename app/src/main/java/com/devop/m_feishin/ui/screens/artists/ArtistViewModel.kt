@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.devop.m_feishin.data.api.controller.ApiController
 import com.devop.m_feishin.domain.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import android.util.Log
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -20,11 +22,16 @@ data class ArtistListUiState(
 )
 
 data class ArtistDetailUiState(
+    val artistId: String? = null,
     val artist: AlbumArtist? = null,
     val albums: List<Album> = emptyList(),
     val topSongs: List<Song> = emptyList(),
     val allSongs: List<Song> = emptyList(),
+    /** Artist header; sections below load independently and fill in as they arrive. */
     val isLoading: Boolean = false,
+    val isLoadingAlbums: Boolean = false,
+    val isLoadingTopSongs: Boolean = false,
+    val isLoadingAllSongs: Boolean = false,
     val error: String? = null,
 )
 
@@ -41,8 +48,14 @@ class ArtistViewModel @Inject constructor(
 
     private var currentPage = 0
     private val pageSize = 50
+    private var listInitialized = false
+    private var detailJob: Job? = null
 
+    // Load once per back-stack entry so returning to the screen keeps its content and scroll;
+    // pull-to-refresh / retry call the load functions directly.
     fun initList(isAlbumArtist: Boolean) {
+        if (listInitialized && _listState.value.error == null) return
+        listInitialized = true
         _listState.update { it.copy(isAlbumArtist = isAlbumArtist, isLoading = true) }
         loadArtists()
     }
@@ -89,30 +102,83 @@ class ArtistViewModel @Inject constructor(
         loadArtists()
     }
 
+    fun ensureArtistDetail(id: String) {
+        val state = _detailState.value
+        if (state.artistId == id && state.error == null) return
+        loadArtistDetail(id)
+    }
+
     fun loadArtistDetail(id: String) {
-        _detailState.update { it.copy(isLoading = true, error = null) }
+        detailJob?.cancel()
+        _detailState.value = ArtistDetailUiState(
+            artistId = id,
+            isLoading = true,
+            isLoadingAlbums = true,
+            isLoadingTopSongs = true,
+            isLoadingAllSongs = true,
+        )
+        detailJob = viewModelScope.launch {
+            val repo = runCatching { apiController.getRepository() }.getOrElse { e ->
+                _detailState.update { it.copy(isLoading = false, error = e.message) }
+                return@launch
+            }
+            // Albums and songs don't depend on the artist detail, so fetch everything in parallel
+            // instead of making the whole screen wait for the slowest request.
+            launch {
+                val albums = runCatching {
+                    repo.getAlbumList(AlbumListQuery(
+                        sortBy = AlbumListSort.RELEASE_DATE,
+                        sortOrder = SortOrder.DESC,
+                        limit = 200,
+                        startIndex = 0,
+                        artistIds = listOf(id),
+                    )).items
+                }.onFailure { Log.w(TAG, "artist albums failed", it) }.getOrDefault(emptyList())
+                _detailState.update { it.copy(albums = albums, isLoadingAlbums = false) }
+            }
+            launch {
+                val songs = runCatching {
+                    repo.getSongList(SongListQuery(
+                        sortBy = SongListSort.ALBUM,
+                        sortOrder = SortOrder.ASC,
+                        limit = 1000,
+                        startIndex = 0,
+                        albumArtistIds = listOf(id),
+                    )).items
+                }.onFailure { Log.w(TAG, "artist songs failed", it) }.getOrDefault(emptyList())
+                _detailState.update { it.copy(allSongs = songs, isLoadingAllSongs = false) }
+            }
+            val artist = runCatching { repo.getAlbumArtistDetail(id) }.getOrElse { e ->
+                _detailState.update { it.copy(isLoading = false, isLoadingTopSongs = false, error = e.message) }
+                return@launch
+            }
+            _detailState.update { it.copy(artist = artist, isLoading = false) }
+            val topSongs = runCatching { repo.getAlbumArtistTopSongs(id, artist.name, 20) }
+                .onFailure { Log.w(TAG, "artist top songs failed", it) }.getOrDefault(emptyList())
+            _detailState.update { it.copy(topSongs = topSongs, isLoadingTopSongs = false) }
+        }
+    }
+
+    fun loadAlbumSongs(albumId: String, onResult: (List<Song>) -> Unit) {
+        viewModelScope.launch {
+            runCatching { apiController.getRepository().getAlbumDetail(albumId).songs.orEmpty() }
+                .onSuccess(onResult)
+                .onFailure { Log.w(TAG, "album songs failed", it) }
+        }
+    }
+
+    fun toggleAlbumFavorite(album: Album) {
         viewModelScope.launch {
             runCatching {
                 val repo = apiController.getRepository()
-                val artist = repo.getAlbumArtistDetail(id)
-                val albums = repo.getAlbumList(AlbumListQuery(
-                    sortBy = AlbumListSort.RELEASE_DATE,
-                    sortOrder = SortOrder.DESC,
-                    limit = 100,
-                    startIndex = 0,
-                    artistIds = listOf(id),
-                )).items
-                val topSongs = repo.getAlbumArtistTopSongs(id, artist.name, 10)
-                val allSongs = repo.getSongList(SongListQuery(
-                    sortBy = SongListSort.ALBUM,
-                    sortOrder = SortOrder.ASC,
-                    limit = 500,
-                    startIndex = 0,
-                    albumArtistIds = listOf(id),
-                )).items
-                _detailState.update { it.copy(artist = artist, albums = albums, topSongs = topSongs, allSongs = allSongs, isLoading = false) }
-            }.onFailure { e ->
-                _detailState.update { it.copy(isLoading = false, error = e.message) }
+                if (album.userFavorite) repo.deleteFavorite(listOf(album.id), LibraryItem.ALBUM)
+                else repo.createFavorite(listOf(album.id), LibraryItem.ALBUM)
+            }.onSuccess {
+                _detailState.update { state ->
+                    state.copy(albums = state.albums.map {
+                        if (it.id == album.id) it.copy(userFavorite = !album.userFavorite) else it
+                    })
+                }
             }
         }
     }
@@ -126,3 +192,5 @@ class ArtistViewModel @Inject constructor(
         }
     }
 }
+
+private const val TAG = "M-ArtistViewModel"

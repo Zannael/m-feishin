@@ -40,6 +40,16 @@ class FolderViewModel @Inject constructor(
     private val _state = MutableStateFlow(FolderUiState(isLoading = true))
     val state: StateFlow<FolderUiState> = _state.asStateFlow()
 
+    // Load once per back-stack entry so returning to the screen keeps its content and scroll;
+    // refresh / retry call the load function directly.
+    private var loadedFolderId: String? = null
+
+    fun ensureFolder(folderId: String) {
+        if (folderId == loadedFolderId && _state.value.error == null) return
+        loadedFolderId = folderId
+        loadFolder(folderId)
+    }
+
     fun loadFolder(folderId: String) {
         _state.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
@@ -72,9 +82,9 @@ fun FolderDetailScreen(
     onFolderClick: (String) -> Unit,
     viewModel: FolderViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(folderId) { viewModel.loadFolder(folderId) }
+    LaunchedEffect(folderId) { viewModel.ensureFolder(folderId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.stableUiState.collectAsStateWithLifecycle()
     var contextSong by remember { mutableStateOf<Song?>(null) }
     var pickerSong by remember { mutableStateOf<Song?>(null) }
     var showPlaylistPicker by remember { mutableStateOf(false) }

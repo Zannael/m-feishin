@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+private const val LIST_KEY = "\u0000playlists"
+
 data class PlaylistUiState(
     val playlists: List<Playlist> = emptyList(),
     val currentPlaylist: Playlist? = null,
@@ -40,6 +42,22 @@ class PlaylistViewModel @Inject constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow(PlaylistUiState(isLoading = true))
     val state: StateFlow<PlaylistUiState> = _state.asStateFlow()
+
+    // Load once per back-stack entry so returning to the screen keeps its content and scroll;
+    // refresh / retry call the load function directly.
+    private var loadedKey: String? = null
+
+    fun ensurePlaylists() {
+        if (loadedKey == LIST_KEY && _state.value.error == null) return
+        loadedKey = LIST_KEY
+        loadPlaylists()
+    }
+
+    fun ensurePlaylistDetail(id: String) {
+        if (loadedKey == id && _state.value.error == null) return
+        loadedKey = id
+        loadPlaylistDetail(id)
+    }
 
     fun loadPlaylists() {
         _state.update { it.copy(isLoading = true, error = null) }
@@ -122,7 +140,7 @@ fun PlaylistListScreen(
     onPlaylistClick: (String) -> Unit,
     viewModel: PlaylistViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(Unit) { viewModel.loadPlaylists() }
+    LaunchedEffect(Unit) { viewModel.ensurePlaylists() }
 	val state by viewModel.state.collectAsStateWithLifecycle()
 	var showCreateDialog by remember { mutableStateOf(false) }
 	var contextPlaylist by remember { mutableStateOf<Playlist?>(null) }
@@ -235,9 +253,9 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit,
     viewModel: PlaylistViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(playlistId) { viewModel.loadPlaylistDetail(playlistId) }
+    LaunchedEffect(playlistId) { viewModel.ensurePlaylistDetail(playlistId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-	val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+	val playerState by playerViewModel.stableUiState.collectAsStateWithLifecycle()
 	var contextSong by remember { mutableStateOf<Song?>(null) }
 	var pickerSong by remember { mutableStateOf<Song?>(null) }
 	var showPlaylistPicker by remember { mutableStateOf(false) }

@@ -117,7 +117,7 @@ fun SongListScreen(
     viewModel: SongListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.stableUiState.collectAsStateWithLifecycle()
     var contextSong by remember { mutableStateOf<Song?>(null) }
     var pickerSong by remember { mutableStateOf<Song?>(null) }
     var showPlaylistPicker by remember { mutableStateOf(false) }

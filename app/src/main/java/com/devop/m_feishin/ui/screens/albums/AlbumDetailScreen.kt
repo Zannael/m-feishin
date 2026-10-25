@@ -32,9 +32,9 @@ fun AlbumDetailScreen(
     onArtistClick: (String) -> Unit,
     viewModel: AlbumViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(albumId) { viewModel.loadAlbumDetail(albumId) }
+    LaunchedEffect(albumId) { viewModel.ensureAlbumDetail(albumId) }
     val state by viewModel.detailState.collectAsStateWithLifecycle()
-    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.stableUiState.collectAsStateWithLifecycle()
 
     var contextSong by remember { mutableStateOf<com.devop.m_feishin.domain.model.Song?>(null) }
     var pickerSong by remember { mutableStateOf<com.devop.m_feishin.domain.model.Song?>(null) }

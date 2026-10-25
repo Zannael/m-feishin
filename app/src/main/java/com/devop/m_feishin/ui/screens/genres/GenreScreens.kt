@@ -39,6 +39,22 @@ class GenreViewModel @Inject constructor(
     private val _state = MutableStateFlow(GenreUiState(isLoading = true))
     val state: StateFlow<GenreUiState> = _state.asStateFlow()
 
+    // Load once per back-stack entry so returning to the screen keeps its content and scroll;
+    // refresh / retry call the load function directly.
+    private var loadedKey: String? = null
+
+    fun ensureGenres() {
+        if (loadedKey == "" && _state.value.error == null) return
+        loadedKey = ""
+        loadGenres()
+    }
+
+    fun ensureGenreSongs(genreId: String) {
+        if (loadedKey == genreId && _state.value.error == null) return
+        loadedKey = genreId
+        loadGenreSongs(genreId)
+    }
+
     fun loadGenres() {
         _state.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
@@ -69,7 +85,7 @@ fun GenreListScreen(
     onGenreClick: (String) -> Unit,
     viewModel: GenreViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(Unit) { viewModel.loadGenres() }
+    LaunchedEffect(Unit) { viewModel.ensureGenres() }
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("Genres") }) }) { padding ->
@@ -112,9 +128,9 @@ fun GenreDetailScreen(
     onAlbumClick: (String) -> Unit,
     viewModel: GenreViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(genreId) { viewModel.loadGenreSongs(genreId) }
+    LaunchedEffect(genreId) { viewModel.ensureGenreSongs(genreId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.stableUiState.collectAsStateWithLifecycle()
 
     Scaffold(topBar = {
         TopAppBar(

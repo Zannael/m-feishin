@@ -51,7 +51,7 @@ fun ArtistListScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 140.dp),
                         state = gridState,
-                        contentPadding = PaddingValues(padding.calculateTopPadding() + 8.dp, 8.dp, 8.dp, 80.dp),
+                        contentPadding = PaddingValues(start = 8.dp, top = padding.calculateTopPadding() + 8.dp, end = 8.dp, bottom = 80.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -102,6 +102,16 @@ fun AlbumArtistListScreen(
             state.error != null && state.artists.isEmpty() -> ErrorScreen(state.error!!, onRetry = { viewModel.loadArtists() })
             state.artists.isEmpty() -> EmptyScreen("No album artists found")
             else -> {
+                val gridState = rememberLazyGridState()
+                val shouldLoadMore by remember {
+                    derivedStateOf {
+                        val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        last >= state.artists.size - 10
+                    }
+                }
+                LaunchedEffect(shouldLoadMore) {
+                    if (shouldLoadMore && !state.isLoading && !state.isLoadingMore) viewModel.loadMore()
+                }
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(
                     isRefreshing = state.isLoading,
                     onRefresh = { viewModel.loadArtists() },
@@ -109,7 +119,8 @@ fun AlbumArtistListScreen(
                 ) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 140.dp),
-                        contentPadding = PaddingValues(padding.calculateTopPadding() + 8.dp, 8.dp, 8.dp, 80.dp),
+                        state = gridState,
+                        contentPadding = PaddingValues(start = 8.dp, top = padding.calculateTopPadding() + 8.dp, end = 8.dp, bottom = 80.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
