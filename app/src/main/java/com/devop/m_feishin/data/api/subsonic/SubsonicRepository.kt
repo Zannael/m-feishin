@@ -523,6 +523,9 @@ open class SubsonicRepository(
             append("&v=1.15.0&c=m-feishin&f=json")
             if (bitRate != null) append("&maxBitRate=$bitRate")
             if (format != null) append("&format=$format")
+            // Transcoded output has no length of its own; ask the server to send an estimated
+            // Content-Length so the player can seek it and show its duration.
+            if (bitRate != null || format != null) append("&estimateContentLength=true")
         }
         return "$base?$params"
     }

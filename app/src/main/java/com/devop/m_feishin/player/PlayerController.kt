@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.devop.m_feishin.data.api.controller.ApiController
@@ -88,7 +89,16 @@ class PlayerController @Inject constructor(
     private val bandwidthMeter = DefaultBandwidthMeter.getSingletonInstance(context)
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
+        .setMediaSourceFactory(
+            DefaultMediaSourceFactory(
+                cacheDataSourceFactory,
+                // Transcoded streams carry no seek index (no Xing/VBRI header). With an estimated
+                // Content-Length from the server, constant-bitrate seeking makes them seekable and
+                // gives them a duration, so backward seeks are served from the local cache instead
+                // of restarting the track from 0.
+                DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true),
+            )
+        )
         .setLoadControl(loadControl)
         .setBandwidthMeter(bandwidthMeter)
         .setHandleAudioBecomingNoisy(true)
@@ -206,8 +216,9 @@ class PlayerController @Inject constructor(
         scope.launch {
             while (true) {
                 _currentPosition.value = player.currentPosition
-                _duration.value = if (player.duration == androidx.media3.common.C.TIME_UNSET) 0L else player.duration
+                _duration.value = effectiveDurationMs()
                 applyCrossfadeEnvelope()
+                logVolumeChange()
                 if (player.isPlaying) {
                     lastPersistedPositionTick++
                     if (lastPersistedPositionTick >= 20) {
@@ -388,6 +399,31 @@ class PlayerController @Inject constructor(
         val fadeOut = if (remaining < eff) remaining.toFloat() / eff else 1f
         val env = minOf(fadeIn, fadeOut).coerceIn(0f, 1f)
         player.volume = targetVolume * env
+    }
+
+    /**
+     * Player duration, falling back to the server's track duration while the stream's own
+     * duration is unknown (e.g. a transcoded stream before its length is known).
+     */
+    private fun effectiveDurationMs(): Long {
+        val d = player.duration
+        if (d != C.TIME_UNSET && d > 0) return d
+        val songSeconds = _queue.value.getOrNull(player.currentMediaItemIndex)?.song?.duration ?: 0
+        return songSeconds * 1000L
+    }
+
+    private var lastLoggedVolume = -1f
+
+    /** Diagnostics: records effective output volume changes (crossfade envelope or user). */
+    private fun logVolumeChange() {
+        val v = player.volume
+        if (kotlin.math.abs(v - lastLoggedVolume) < 0.05f) return
+        lastLoggedVolume = v
+        diagnostics.log(
+            "VOLUME",
+            "effective=${"%.2f".format(v)} target=${"%.2f".format(targetVolume)} crossfadeMs=$crossfadeMs " +
+                "pos=${player.currentPosition} dur=${player.duration}",
+        )
     }
 
     /**
@@ -956,9 +992,16 @@ class PlayerController @Inject constructor(
         return MediaItem.Builder()
             .setMediaId(qs.uniqueId)
             .setUri(streamUrl)
+            // Subsonic stream URLs carry a fresh auth salt each time they're built, so the URL
+            // can't be the cache key: retries, restores and re-queues would never hit the cache.
+            .setCustomCacheKey(cacheKeyFor(song))
             .setMediaMetadata(metadata)
             .build()
     }
+
+    private fun cacheKeyFor(song: Song): String =
+        if (transcodeEnabled) "${song.serverId}:${song.id}:$transcodeFormat@$transcodeBitRate"
+        else "${song.serverId}:${song.id}:original"
 
     private fun causeTypes(error: Throwable): String {
         val types = mutableListOf<String>()
