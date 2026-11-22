@@ -407,6 +407,15 @@ private fun QueuePanel(player: PlayerViewModel) {
     val state by player.stableUiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, state.currentIndex - 1))
     val currentFocus = remember { FocusRequester() }
+    // After a removal, keep focus on the row that slid into the removed one's place.
+    val rowFocus = remember { HashMap<String, FocusRequester>() }
+    var refocusId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.queue) {
+        val id = refocusId ?: return@LaunchedEffect
+        refocusId = null
+        awaitFrame()
+        runCatching { rowFocus[id]?.requestFocus() }
+    }
 
     Column(
         Modifier
@@ -426,11 +435,18 @@ private fun QueuePanel(player: PlayerViewModel) {
                 ListItem(
                     selected = index == state.currentIndex,
                     onClick = { player.playAt(index) },
-                    onLongClick = { if (index != state.currentIndex) player.removeFromQueue(index) },
+                    onLongClick = {
+                        if (index != state.currentIndex) {
+                            refocusId = (state.queue.getOrNull(index + 1) ?: state.queue.getOrNull(index - 1))?.uniqueId
+                            player.removeFromQueue(index)
+                        }
+                    },
                     leadingContent = { AlbumArt(song.imageUrl, Modifier.size(36.dp)) },
                     supportingContent = { Text(song.artistName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingContent = { Text(formatDuration(song.duration)) },
-                    modifier = if (index == state.currentIndex) Modifier.focusRequester(currentFocus) else Modifier,
+                    modifier = Modifier
+                        .focusRequester(rowFocus.getOrPut(item.uniqueId) { FocusRequester() })
+                        .then(if (index == state.currentIndex) Modifier.focusRequester(currentFocus) else Modifier),
                     headlineContent = { Text(song.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }

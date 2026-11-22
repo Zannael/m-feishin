@@ -81,6 +81,8 @@ class LoginViewModel @Inject constructor(
     private fun extractServerName(url: String): String {
         return try {
             val host = java.net.URL(url).host
+            // An IP address (typical for a LAN server) has no meaningful first label.
+            if (host.all { it.isDigit() || it == '.' || it == ':' }) return host
             host.replace("www.", "").split(".").firstOrNull()?.replaceFirstChar { it.uppercase() } ?: host
         } catch (e: Exception) {
             url

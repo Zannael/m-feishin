@@ -311,11 +311,11 @@ Tested on a Miramage Android TV box (Android 14, armv7, 1.5 GB RAM, 1080p).
 - [x] Full-screen Now Playing: focusable seek bar (◀ ▶), synced lyrics, queue panel, keep screen on
 - [x] Song menu on long-press OK (play next, add to queue, track mix, favorite, go to album/artist)
 - [x] D-pad focus restore when coming back to a screen / closing a dialog
-- [x] Login with D-pad-friendly text fields; Settings reuses the phone screen
+- [x] Login with D-pad-friendly text fields; dedicated TV Settings (toggles / cycling values, no text fields)
+- [x] Soak-tested: 300-album library, rapid skips, 10 min playback (memory flat ~76 MB), server-down + Retry, logout/login
 - [ ] Voice search / Assistant integration
 - [ ] "Continue listening" row on the Google TV home screen (WatchNext / Engage)
 - [ ] Ambient/screensaver mode showing the current track
-- [ ] Dedicated TV settings layout (phone screen works but is touch-styled)
 
 ## Audio Streaming & Playback UX (2026-06)
 - [x] Explicit playback states (`PlaybackStatus`: idle/loading/buffering/playing/paused/error) surfaced via `PlayerController.playbackStatus` + `playbackError`, exposed through `PlayerUiState.isBuffering`

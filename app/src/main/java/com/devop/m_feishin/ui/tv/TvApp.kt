@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package com.devop.m_feishin.ui.tv
 
 import androidx.activity.compose.BackHandler
@@ -5,15 +7,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,7 +40,6 @@ import com.devop.m_feishin.player.PlayerViewModel
 import com.devop.m_feishin.ui.components.AlbumArt
 import com.devop.m_feishin.ui.navigation.Routes
 import com.devop.m_feishin.ui.screens.servers.ServerListScreen
-import com.devop.m_feishin.ui.screens.settings.SettingsScreen
 import com.devop.m_feishin.ui.tv.screens.*
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.flow.map
@@ -121,6 +125,9 @@ private fun TvAppContent(startLoggedIn: Boolean, authPreferences: AuthPreference
     val isFullScreen = route in fullScreenRoutes
     val topLevel = drawerEntries.any { it.route == route }
     val drawerRequesters = remember { drawerEntries.associate { it.route to FocusRequester() } }
+    // The menu section the user is in, also while on a detail screen opened from it.
+    var section by rememberSaveable { mutableStateOf(Routes.Home.route) }
+    LaunchedEffect(route) { if (topLevel && route != null) section = route }
     var drawerHasFocus by remember { mutableStateOf(false) }
 
     // Modal: the expanded menu overlays the screen instead of squeezing it.
@@ -132,12 +139,17 @@ private fun TvAppContent(startLoggedIn: Boolean, authPreferences: AuthPreference
                         .fillMaxHeight()
                         .background(TvColors.Background)
                         .padding(vertical = 24.dp, horizontal = 12.dp)
-                        .onFocusChanged { drawerHasFocus = it.hasFocus },
+                        .onFocusChanged { drawerHasFocus = it.hasFocus }
+                        // Entering the menu with ◀ lands on the current section, not the nearest row.
+                        .focusProperties {
+                            enter = { drawerRequesters[section] ?: FocusRequester.Default }
+                        }
+                        .focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     drawerEntries.forEach { entry ->
                         NavigationDrawerItem(
-                            selected = route == entry.route,
+                            selected = section == entry.route,
                             onClick = { navigateTopLevel(navController, entry.route) },
                             leadingContent = { Icon(entry.icon, contentDescription = null) },
                             modifier = Modifier.focusRequester(drawerRequesters.getValue(entry.route)),
@@ -200,10 +212,11 @@ private fun TvAppContent(startLoggedIn: Boolean, authPreferences: AuthPreference
 private val CollapsedDrawerWidth = 80.dp
 
 private fun navigateTopLevel(navController: NavHostController, route: String) {
+    // No saveState/restoreState: on TV a menu section always opens at its root. Restoring would
+    // bring back detail screens pushed from Home earlier, so Back would lead somewhere unexpected.
     navController.navigate(route) {
-        popUpTo(Routes.Home.route) { saveState = true }
+        popUpTo(Routes.Home.route)
         launchSingleTop = true
-        restoreState = true
     }
 }
 
@@ -246,14 +259,12 @@ private fun TvNavHost(navController: NavHostController, nav: TvNavigator, startL
         composable(Routes.Genres.route) { TvGenreGridScreen(nav) }
         composable(Routes.Favorites.route) { TvFavoritesScreen(nav) }
         composable(Routes.Settings.route) {
-            Box(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
-                SettingsScreen(
-                    onLogout = {
-                        navController.navigate(Routes.Login.route) { popUpTo(0) { inclusive = true } }
-                    },
-                    onManageServers = { navController.navigate(Routes.Servers.route) },
-                )
-            }
+            TvSettingsScreen(
+                onLogout = {
+                    navController.navigate(Routes.Login.route) { popUpTo(0) { inclusive = true } }
+                },
+                onManageServers = { navController.navigate(Routes.Servers.route) },
+            )
         }
 
         composable(
