@@ -568,7 +568,7 @@ open class SubsonicRepository(
 private fun SsAlbumEntry.toDomain(serverId: String, coverUrl: (String?) -> String?): Album = Album(
     id = id, name = name ?: title ?: "", sortName = sortName ?: name ?: title ?: "",
     albumArtistName = artist ?: "",
-    albumArtists = artists?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
+    albumArtists = artists?.takeIf { it.isNotEmpty() }?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
         ?: if (artist != null) listOf(RelatedArtist(artistId ?: "", null, null, artist ?: "", false, null)) else emptyList(),
     artists = artists?.map { RelatedArtist(it.id, null, null, it.name, false, null) } ?: emptyList(),
     comment = null, createdAt = created ?: "",
@@ -586,7 +586,7 @@ private fun SsAlbumEntry.toDomain(serverId: String, coverUrl: (String?) -> Strin
 private fun SsAlbum.toDomain(serverId: String, coverUrl: (String?) -> String?): Album = Album(
     id = id, name = name ?: "", sortName = sortName ?: name ?: "",
     albumArtistName = artist ?: "",
-    albumArtists = artists?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
+    albumArtists = artists?.takeIf { it.isNotEmpty() }?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
         ?: if (artist != null) listOf(RelatedArtist(artistId ?: "", null, null, artist ?: "", false, null)) else emptyList(),
     artists = artists?.map { RelatedArtist(it.id, null, null, it.name, false, null) } ?: emptyList(),
     comment = null, createdAt = created ?: "",
@@ -618,7 +618,7 @@ private fun SsSong.toDomain(serverId: String, coverUrl: (String?) -> String?): S
     albumArtists = albumArtists?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
         ?: emptyList(),
     artistName = artist ?: "",
-    artists = artists?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
+    artists = artists?.takeIf { it.isNotEmpty() }?.map { RelatedArtist(it.id, null, null, it.name, false, null) }
         ?: if (artist != null) listOf(RelatedArtist(artistId ?: "", null, null, artist ?: "", false, null)) else emptyList(),
     bitDepth = bitDepth, bitRate = bitRate ?: 0, bpm = bpm, channels = channelCount,
     comment = comment, compilation = null, container = suffix,

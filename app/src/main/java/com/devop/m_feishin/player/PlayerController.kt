@@ -535,7 +535,12 @@ class PlayerController @Inject constructor(
     fun seekToNext() = player.seekToNextMediaItem()
     fun seekToPrevious() = player.seekToPreviousMediaItem()
 
-    fun skipForward(seconds: Int = 10) = player.seekTo(player.currentPosition + seconds * 1000L)
+    // Mirrors Feishin #2659: never seek past the end of the track (would skip to the next item).
+    fun skipForward(seconds: Int = 10) {
+        val target = player.currentPosition + seconds * 1000L
+        val duration = player.duration
+        player.seekTo(if (duration > 1000L) minOf(target, duration - 1000L) else target)
+    }
     fun skipBackward(seconds: Int = 10) = player.seekTo(maxOf(0, player.currentPosition - seconds * 1000L))
 
     fun setVolume(volume: Float) {
