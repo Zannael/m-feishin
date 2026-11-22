@@ -295,6 +295,28 @@ All dispatched via ApiController → per-server Repository. No separate Reposito
 
 ---
 
+## Upstream sync — Feishin 2026-11 (taglib bump)
+- [x] Subsonic normalization: fall back to flat `artist` when `artists` is present but empty (#2705)
+- [x] Skip forward never seeks past the end of the track (#2659)
+- [x] Genre-name for random songs (#2663) — already correct on Android (Subsonic genre id = name)
+
+## Android TV (2026-11)
+Same APK; `ui/tv/TvActivity` is the LEANBACK_LAUNCHER entry, sharing player, repositories and
+ViewModels with the phone UI. Built with Compose for TV (`androidx.tv:tv-material`).
+Tested on a Miramage Android TV box (Android 14, armv7, 1.5 GB RAM, 1080p).
+- [x] Manifest: leanback launcher, banner, touchscreen not required; session activity opens TV UI on TV
+- [x] Side menu (modal drawer) + Back handling: content → menu → Home → exit
+- [x] Home (hero + rows), Albums grid with sort chips + paging, Artists, Playlists, Genres, Favorites
+- [x] Album / Artist / Playlist / Genre detail (two-pane), Search (on-screen keyboard)
+- [x] Full-screen Now Playing: focusable seek bar (◀ ▶), synced lyrics, queue panel, keep screen on
+- [x] Song menu on long-press OK (play next, add to queue, track mix, favorite, go to album/artist)
+- [x] D-pad focus restore when coming back to a screen / closing a dialog
+- [x] Login with D-pad-friendly text fields; Settings reuses the phone screen
+- [ ] Voice search / Assistant integration
+- [ ] "Continue listening" row on the Google TV home screen (WatchNext / Engage)
+- [ ] Ambient/screensaver mode showing the current track
+- [ ] Dedicated TV settings layout (phone screen works but is touch-styled)
+
 ## Audio Streaming & Playback UX (2026-06)
 - [x] Explicit playback states (`PlaybackStatus`: idle/loading/buffering/playing/paused/error) surfaced via `PlayerController.playbackStatus` + `playbackError`, exposed through `PlayerUiState.isBuffering`
 - [x] Buffering UI: spinner over Now Playing play/pause FAB and in mini player; status text ("Connecting…/Buffering…/Playback error")

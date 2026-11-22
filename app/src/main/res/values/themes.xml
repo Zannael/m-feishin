@@ -2,4 +2,10 @@
 <resources>
 
     <style name="Theme.Mfeishin" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Android TV: dark window so nothing flashes white before Compose draws. -->
+    <style name="Theme.Mfeishin.Tv" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tv_background</item>
+        <item name="android:colorBackground">@color/tv_background</item>
+    </style>
 </resources>

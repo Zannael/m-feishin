@@ -23,7 +23,10 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         Log.d(TAG, "Playback service created")
         val player = playerController.player
-        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        // On Android TV the session activity must open the TV UI, not the phone one.
+        val intent = packageManager.getLeanbackLaunchIntentForPackage(packageName)
+            ?.takeIf { isTelevision() }
+            ?: packageManager.getLaunchIntentForPackage(packageName)
         val pendingIntent = PendingIntent.getActivity(
             this, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -62,6 +65,10 @@ class PlaybackService : MediaSessionService() {
             .build()
         Log.d(TAG, "MediaSession created")
     }
+
+    private fun isTelevision(): Boolean =
+        (getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager).currentModeType ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
