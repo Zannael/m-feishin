@@ -1,10 +1,13 @@
 package com.devop.m_feishin.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,7 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -586,6 +591,71 @@ fun MiniPlayer(
             )
         }
     }
+}
+
+// ─── Slider ───────────────────────────────────────────────────────────────────
+
+/**
+ * Minimal app-wide slider: a thin rounded bar that fills up, no thumb at rest.
+ * While the user presses/drags, the bar thickens and a small round thumb appears.
+ * Wraps Material's Slider, so touch handling, steps and accessibility are unchanged.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onValueChangeFinished: (() -> Unit)? = null,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    enabled: Boolean = true,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val dragged by interaction.collectIsDraggedAsState()
+    val active = pressed || dragged
+
+    val thumbScale by animateFloatAsState(if (active) 1f else 0f, label = "sliderThumb")
+    val trackHeight by animateDpAsState(if (active) 6.dp else 4.dp, label = "sliderTrack")
+
+    val activeColor = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val thumbColor = MaterialTheme.colorScheme.onSurface
+
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        steps = steps,
+        interactionSource = interaction,
+        thumb = {
+            // Fixed-size slot so the track inset doesn't shift as the thumb animates in.
+            Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .graphicsLayer { scaleX = thumbScale; scaleY = thumbScale }
+                        .background(thumbColor, CircleShape),
+                )
+            }
+        },
+        track = { state ->
+            val range = state.valueRange.endInclusive - state.valueRange.start
+            val fraction = if (range > 0f) ((state.value - state.valueRange.start) / range).coerceIn(0f, 1f) else 0f
+            Canvas(Modifier.fillMaxWidth().height(trackHeight)) {
+                val y = size.height / 2
+                val stroke = size.height
+                drawLine(inactiveColor, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+                if (fraction > 0f) {
+                    drawLine(activeColor, Offset(0f, y), Offset(size.width * fraction, y), stroke, StrokeCap.Round)
+                }
+            }
+        },
+    )
 }
 
 // ─── Utilities ────────────────────────────────────────────────────────────────

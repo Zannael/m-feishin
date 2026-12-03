@@ -18,6 +18,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.devop.m_feishin.ui.components.AppSlider
 import com.devop.m_feishin.data.api.controller.ApiController
 import com.devop.m_feishin.data.datastore.AuthPreferences
 import com.devop.m_feishin.data.datastore.AppSettings
@@ -701,7 +702,7 @@ private fun SliderSettingItem(
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Slider(
+        AppSlider(
             value = localValue,
             onValueChange = { localValue = it },
             onValueChangeFinished = { onValueChangeFinished(localValue) },

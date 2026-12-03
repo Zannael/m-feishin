@@ -333,7 +333,7 @@ private fun ProgressBar(playerViewModel: PlayerViewModel) {
     val duration = progress.duration / 1000f
 
     Column {
-        Slider(
+        AppSlider(
             value = if (duration > 0) (position / duration).coerceIn(0f, 1f) else 0f,
             onValueChange = {
                 seeking = true
@@ -545,7 +545,7 @@ private fun VolumeDialog(volume: Float, onVolumeChange: (Float) -> Unit, onDismi
         title = { Text("Volume") },
         text = {
             Column {
-                Slider(value = volume, onValueChange = onVolumeChange, valueRange = 0f..1f)
+                AppSlider(value = volume, onValueChange = onVolumeChange, valueRange = 0f..1f)
                 Text("${(volume * 100).toInt()}%", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
         },
