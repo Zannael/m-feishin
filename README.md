@@ -1,93 +1,52 @@
-<div align="center">
-
-<img src="images/spotifeishin.png" alt="m-feishin" width="640" />
-
 # m-feishin
 
-### A modern, native Android music player for your self-hosted server.
+A native Android client for self-hosted music servers — **Navidrome**, **Jellyfin** and any **Subsonic**-compatible backend. Runs on phones and on Android TV from the same APK.
 
-Stream your library from **Jellyfin**, **Navidrome**, or any **Subsonic**-compatible server — built from the ground up with Jetpack Compose and Media3.
+It started as a port of [Feishin](https://github.com/jeffvli/feishin), the desktop player, and follows its behavior closely: same server support, same queue logic, same lyrics providers. The UI is rebuilt from scratch in Jetpack Compose, and playback runs on Media3.
 
-[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white)](#)
-[![minSdk](https://img.shields.io/badge/minSdk-26-blue?style=flat-square&logo=android&logoColor=white)](#)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#)
-[![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](#)
-[![License](https://img.shields.io/badge/license-GPL--3.0-brightgreen?style=flat-square)](#license)
+Still in active development. [`TODO.md`](TODO.md) tracks what's done and what's next.
 
-</div>
+## Features
 
----
+- Multiple saved servers (Navidrome, Jellyfin, Subsonic), switchable at any time
+- Library browsing: home, albums, artists, songs, playlists, genres, folders, radio, favorites, search
+- Background playback with notification and lock-screen controls (MediaSession)
+- Gapless playback, optional transcoding, stream caching, and buffering tuned for mobile data
+- Queue editing, shuffle/repeat, an "Up next" block for songs added with *Play next*, and track mixes that keep the queue going
+- Favorites and ratings synced with the server
+- Synced lyrics from LrcLib, Genius, NetEase and SimpMusic, picking the best match automatically
+- Android TV interface built for the remote (D-pad navigation, dedicated now-playing and settings screens)
 
-## ✨ Features
+## Install
 
-- 🎵 **Multi-server** — connect to Jellyfin, Navidrome, or Subsonic backends; switch between saved servers on the fly
-- ▶️ **Gapless-ready playback** powered by Media3 ExoPlayer, with a full background `MediaSession` (notification + lock-screen controls, Android Auto-ready)
-- 📚 **Full library browsing** — Home, Albums, Artists, Playlists, Genres, Folders, Radio, and global Search
-- 🔀 **Queue control** — reorder, add next/last, shuffle, repeat, and playback speed/pitch
-- ❤️ **Favorites & ratings** synced with your server
-- 🎤 **Synced lyrics** from multiple providers (LrcLib, Genius, NetEase, SimpMusic) with automatic best-match scoring
-- 🎨 **Material 3** UI with dynamic, palette-aware theming
+Download the APK from the [Releases](../../releases) page and install it on your phone or TV box (you'll need to allow installs from unknown sources). The same APK works on both: on Android TV the app shows up in the TV launcher with its own interface.
 
-> Active development — see [`TODO.md`](TODO.md) for the live feature roadmap.
+On first launch, pick the server type, enter the URL and your credentials.
 
-## 📱 Screenshots
+## Building
 
-> _Coming soon._
-
-## 🏗️ Tech Stack
-
-| Concern | Choice |
-|---|---|
-| UI | Jetpack Compose + Material 3 |
-| Playback | Media3 ExoPlayer + MediaSession |
-| Networking | Retrofit + OkHttp + kotlinx.serialization |
-| DI | Hilt (KSP) |
-| Persistence | DataStore Preferences + Room |
-| Images | Coil 3 |
-| Navigation | Navigation Compose |
-| Async | Kotlin Coroutines + Flow |
-
-**Architecture:** a single `ApiController` reads the active server and dispatches to a per-backend `MusicRepository` (Jellyfin / Navidrome / Subsonic), each normalizing responses into shared domain models. Screens follow MVVM — `ViewModel` + `StateFlow` driving Compose UI.
-
-## 🚀 Getting Started
-
-**Requirements:** Android Studio (latest stable), JDK 17, an Android device or emulator running API 26+.
+You need Android Studio (or just JDK 17 + the Android SDK). Min API is 26.
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/Zannael/m-feishin.git
 cd m-feishin
-
-# Build a debug APK
-./gradlew assembleDebug
-
-# Build and install on a connected device/emulator
-./gradlew installDebug
+./gradlew assembleDebug      # debug APK
+./gradlew installDebug       # build and install on a connected device
+./gradlew test               # unit tests
 ```
 
-Open the project in Android Studio and hit **Run**, or use the Gradle commands above.
+Release builds are signed only if a `keystore.properties` file exists at the repo root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); otherwise they come out unsigned.
 
-On first launch, add your server: pick the type (Jellyfin / Navidrome / Subsonic), enter the URL and credentials, then start streaming.
+## Under the hood
 
-## 🧪 Development
+Kotlin, Jetpack Compose (Material 3, plus Compose for TV), Media3 ExoPlayer, Hilt, Retrofit + OkHttp + kotlinx.serialization, DataStore, Coil 3.
 
-```bash
-./gradlew test                  # JVM unit tests
-./gradlew connectedAndroidTest  # Instrumented tests (needs a device/emulator)
-./gradlew lint                  # Android lint
-```
+A single `ApiController` reads the active server and hands back the matching repository (Jellyfin, Navidrome or Subsonic), each of which maps the server's responses to shared domain models — the same structure as Feishin's `controller.ts`. Screens are ViewModel + StateFlow.
 
-| Setting | Value |
-|---|---|
-| `minSdk` | 26 |
-| `compileSdk` / `targetSdk` | 36 |
-| Language | Kotlin 2.2.10 (Java 17) |
-| Build | AGP 9.1.1 |
-| Namespace | `com.devop.m_feishin` |
+## Credits
 
-## 🙏 Credits
-
-m-feishin is a native Android reimagining of [**Feishin**](https://github.com/jeffvli/feishin) by [jeffvli](https://github.com/jeffvli) — a modern self-hosted music player. All credit for the original design and concept goes to the Feishin project and its contributors.
+All credit for the original app, its design and most of the logic goes to [Feishin](https://github.com/jeffvli/feishin) by [jeffvli](https://github.com/jeffvli) and its contributors.
 
 ## License
 
-Released under the [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.en.html) license, following the upstream Feishin project.
+[GPL-3.0](LICENSE), same as Feishin.
