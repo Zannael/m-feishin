@@ -1,4 +1,6 @@
-# m-feishin
+<p align="center"><img src="images/logo.png" alt="m-feishin" width="140" /></p>
+
+<h1 align="center">m-feishin</h1>
 
 A native Android client for self-hosted music servers — **Navidrome**, **Jellyfin** and any **Subsonic**-compatible backend. Runs on phones and on Android TV from the same APK.
 
