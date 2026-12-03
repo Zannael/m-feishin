@@ -1,5 +1,6 @@
 package com.devop.m_feishin.di
 
+import com.devop.m_feishin.BuildConfig
 import com.devop.m_feishin.data.lyrics.GeniusProvider
 import com.devop.m_feishin.data.lyrics.LrcLibApi
 import com.devop.m_feishin.data.lyrics.LrcLibProvider
@@ -41,7 +42,7 @@ object LyricsModule {
     @Named("lyrics")
     fun provideLyricsHttpClient(): OkHttpClient {
         val logging = HttpLoggingInterceptor { msg -> android.util.Log.d("M-LyricsHttp", msg) }
-            .apply { level = HttpLoggingInterceptor.Level.BASIC }
+            .apply { level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE }
         return OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
